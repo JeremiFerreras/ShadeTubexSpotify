@@ -22,6 +22,7 @@ struct Existing {
     std::filesystem::path dir;       // the installed folder, else the default one
     std::filesystem::path exe;       // dir\ShadeTube.exe
     std::string version;             // the installed exe's ProductVersion ("" when unknown)
+    bool spotifyInstalled = false;   // a Spotify Desktop executable was found in a supported install location
     bool startMenu = false, desktop = false, autostart = false;   // as they are now
     std::vector<app::installer::Instance> running;   // ShadeTubes running now (any folder)
 };
@@ -38,9 +39,10 @@ struct Plan {
     bool startMenu = true, desktop = false;
     std::optional<bool> autostart;      // nullopt: leave "Windows ile başlat" as it is
     bool removeData = false;            // Uninstall: also the settings, session, library, caches
+    bool allowInteractiveSpotifyInstaller = true; // false for /S: never launch an interactive Spotify setup
 };
 
-enum class Step { Verify, Close, Unpack, Copy, Register, Remove, Done };
+enum class Step { Verify, Spotify, Close, Unpack, Copy, Register, Remove, Done };
 // `overall`: 0..1 for the whole job (the steps have fixed shares, Unpack moves with every block).
 using ProgressFn = std::function<void(Step step, float overall)>;
 
