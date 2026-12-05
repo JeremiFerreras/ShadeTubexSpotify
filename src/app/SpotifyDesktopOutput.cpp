@@ -86,34 +86,42 @@ void applySpotifyVolume(float volume) {
     if (pids.empty()) return;
 
     ComPtr<IMMDeviceEnumerator> devices;
-    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)))) return;
-
-    ComPtr<IMMDevice> device;
-    if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eMultimedia, &device)) || !device) return;
-
-    ComPtr<IAudioSessionManager2> manager;
-    if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                               reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices))) || !devices)
         return;
 
-    ComPtr<IAudioSessionEnumerator> sessions;
-    if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) return;
+    ComPtr<IMMDeviceCollection> endpoints;
+    if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) || !endpoints) return;
 
-    int count = 0;
-    if (FAILED(sessions->GetCount(&count))) return;
-    for (int i = 0; i < count; ++i) {
-        ComPtr<IAudioSessionControl> control;
-        if (FAILED(sessions->GetSession(i, &control)) || !control) continue;
+    UINT endpointCount = 0;
+    if (FAILED(endpoints->GetCount(&endpointCount))) return;
+    for (UINT endpointIndex = 0; endpointIndex < endpointCount; ++endpointIndex) {
+        ComPtr<IMMDevice> device;
+        if (FAILED(endpoints->Item(endpointIndex, &device)) || !device) continue;
 
-        ComPtr<IAudioSessionControl2> control2;
-        if (FAILED(control.As(&control2)) || !control2) continue;
+        ComPtr<IAudioSessionManager2> manager;
+        if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                    reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
+            continue;
 
-        DWORD pid = 0;
-        if (FAILED(control2->GetProcessId(&pid)) || pids.count(pid) == 0) continue;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
 
-        ComPtr<ISimpleAudioVolume> simple;
-        if (FAILED(control.As(&simple)) || !simple) continue;
-        simple->SetMasterVolume(std::clamp(volume, 0.f, 1.f), nullptr);
+        int count = 0;
+        if (FAILED(sessions->GetCount(&count))) continue;
+        for (int i = 0; i < count; ++i) {
+            ComPtr<IAudioSessionControl> control;
+            if (FAILED(sessions->GetSession(i, &control)) || !control) continue;
+
+            ComPtr<IAudioSessionControl2> control2;
+            if (FAILED(control.As(&control2)) || !control2) continue;
+
+            DWORD pid = 0;
+            if (FAILED(control2->GetProcessId(&pid)) || pids.count(pid) == 0) continue;
+
+            ComPtr<ISimpleAudioVolume> simple;
+            if (FAILED(control.As(&simple)) || !simple) continue;
+            simple->SetMasterVolume(std::clamp(volume, 0.f, 1.f), nullptr);
+        }
     }
 }
 
@@ -409,8 +417,13 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                         ST_LOG_INFO("spotify-desktop", "Spotify confirmed: {} — {}", artist, title);
                     } else if (confirmedGeneration == request->generation && endedGeneration != request->generation) {
                         const bool changedTrack = key != lastMedia;
-                        const bool reachedEnd = lastDuration > 0 && lastPosition >= lastDuration - 2500;
-                        if (changedTrack && reachedEnd) {
+                        const bool reachedEnd = lastDuration > 0 &&
+                            std::max(lastPosition, position) >= lastDuration - 2500;
+                        const bool stoppedAtEnd =
+                            playbackStatus == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped;
+                        // Spotify normally switches media at end, but some client builds leave the session on the
+                        // finished track and publish Stopped. Handle both so ShadeTube's queue always advances.
+                        if (reachedEnd && (changedTrack || stoppedAtEnd)) {
                             endedGeneration = request->generation;
                             emitEnded(request->tag);
                         }
