@@ -2,6 +2,8 @@
 
 ## Product decision
 
+For this Windows-only integration PR, CI runs on Windows. Linux/macOS PR builds are scoped to pull requests targeting `main`; their main-branch and release workflows are retained, but they are not run for this integration branch.
+
 ShadeTube is the only music interface the user should need. The official Spotify Desktop application is the playback engine: it is installed as a separate, official application, remains responsible for decoding and output, and is controlled by ShadeTube in the background.
 
 The installer must not redistribute modified Spotify binaries. When Spotify is absent, the ShadeTube setup will obtain the official installer from Spotify, verify the downloaded installer (including its publisher signature), request the required install consent, and install it as a separate application.

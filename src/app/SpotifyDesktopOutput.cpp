@@ -50,10 +50,11 @@ bool matchesTrack(std::string_view expectedTitle, std::string_view expectedArtis
 
     const std::string wantedArtist = normalized(expectedArtist);
     const std::string actualArtist = normalized(artist);
-    return wantedArtist.empty() || actualArtist.empty() ||
-           wantedArtist == actualArtist ||
-           wantedArtist.find(actualArtist) != std::string::npos ||
-           actualArtist.find(wantedArtist) != std::string::npos;
+    if (wantedArtist.empty()) return true;
+    if (actualArtist.empty()) return false;   // never confirm a title-only hit when the requested track has an artist
+    return wantedArtist == actualArtist ||
+           (actualArtist.size() >= 5 && wantedArtist.find(actualArtist) != std::string::npos) ||
+           (wantedArtist.size() >= 5 && actualArtist.find(wantedArtist) != std::string::npos);
 }
 
 bool spotifyAppId(const std::string& appId) {

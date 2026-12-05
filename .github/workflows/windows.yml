@@ -2,8 +2,7 @@ name: Windows
 
 on:
   push:
-    branches:
-      - "**"
+    branches: [main]
     paths:
       - "src/**"
       - "external/**"
@@ -53,21 +52,20 @@ jobs:
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Developer.cer") $appDirectory -Force
           Copy-Item (Join-Path $identityDirectory "assets/*.png") $appDirectory -Force
           $identityScript = "tools/windows/register-sparse-package.ps1"
-          $registered = $false
           try {
             powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Register -AppDirectory $appDirectory
             if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
-            $registered = $true
             & "build/Release/bin/ShadeTube.exe" --identity-check
             if ($LASTEXITCODE -ne 0) { throw "ShadeTube did not receive package identity/globalMediaControl (exit $LASTEXITCODE)." }
             & "build/Release/tests/setup/setup_test.exe" engine silent
             if ($LASTEXITCODE -ne 0) { throw "ShadeTube setup sandbox tests failed (exit $LASTEXITCODE)." }
           }
           finally {
-            if ($registered) {
-              powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Unregister -AppDirectory $appDirectory
-              if ($LASTEXITCODE -ne 0) { Write-Warning "Sparse identity cleanup returned exit code $LASTEXITCODE." }
-            }
+            # Always attempt cleanup, including a Register failure after Windows partially deployed the package.
+            powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Unregister -AppDirectory $appDirectory
+            if ($LASTEXITCODE -ne 0) { throw "Sparse identity cleanup failed (exit $LASTEXITCODE)." }
+            if (Get-AppxPackage -Name ShadeTubeIdentity) { throw "The sparse identity package remained registered after cleanup." }
+            if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") { throw "Sparse identity trust state remained after cleanup." }
           }
 
       - name: Upload test executables
