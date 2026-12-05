@@ -1,0 +1,280 @@
+// Offline contract tests for Player + a Spotify-like RemoteOutput.
+// These tests do not start Spotify, open a GSMTC session, or require an audio device.
+#include "../TestEnv.h"
+
+#include "core/Dispatcher.h"
+#include "core/Settings.h"
+#include "player/Player.h"
+#include "player/RemoteOutput.h"
+#include "youtube/MatchService.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace fs = std::filesystem;
+using st::catalog::Track;
+using st::player::Player;
+using st::player::RemoteOutput;
+using st::player::Status;
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(condition)                                                                                       \
+    do {                                                                                                        \
+        if (condition) {                                                                                        \
+            std::printf("  ok    %s\n", #condition);                                                            \
+        } else {                                                                                                \
+            std::printf("  FAIL  %s (line %d)\n", #condition, __LINE__);                                        \
+            ++g_failures;                                                                                       \
+        }                                                                                                       \
+    } while (false)
+
+struct OpenCall {
+    std::string id;
+    std::string uri;
+    std::string streamUrl;
+    uint64_t tag = 0;
+    int64_t startMs = 0;
+    bool autoplay = false;
+};
+
+class FakeSpotifyOutput final : public RemoteOutput {
+public:
+    void setEvents(st::audio::EngineEvents events) override { events_ = std::move(events); }
+
+    void open(const st::audio::StreamSource& source, const Track& track, int64_t startMs, bool autoplay) override {
+        const std::string uri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
+        opened.push_back({track.id, uri, source.url, source.tag, startMs, autoplay});
+        tag_ = source.tag;
+        positionMs_ = std::max<int64_t>(0, startMs);
+        durationMs_ = std::max<int64_t>(track.durationMs, source.durationMsHint);
+        playing_ = autoplay;
+        emitState(st::audio::State::Loading, tag_);
+        emitState(autoplay ? st::audio::State::Playing : st::audio::State::Paused, tag_);
+    }
+
+    void preload(const st::audio::StreamSource&, const Track&) override { ++preloadCalls; }
+    void clearPreload() override { ++clearPreloadCalls; }
+    void play() override {
+        ++playCalls;
+        playing_ = true;
+        emitState(st::audio::State::Playing, tag_);
+    }
+    void pause() override {
+        ++pauseCalls;
+        playing_ = false;
+        emitState(st::audio::State::Paused, tag_);
+    }
+    void stop() override {
+        const uint64_t oldTag = tag_;
+        tag_ = 0;
+        positionMs_ = 0;
+        durationMs_ = 0;
+        playing_ = false;
+        emitState(st::audio::State::Idle, oldTag);
+    }
+    void seek(int64_t ms) override {
+        ++seekCalls;
+        positionMs_ = std::max<int64_t>(0, ms);
+    }
+    void setVolume(float value) override { volume_ = std::clamp(value, 0.f, 1.f); }
+    float volume() const override { return volume_; }
+
+    uint64_t currentTag() const override { return tag_; }
+    int64_t positionMs() const override { return positionMs_; }
+    int64_t durationMs() const override { return durationMs_; }
+    st::audio::AudioEngine::Clock clock() const override {
+        st::audio::AudioEngine::Clock result;
+        result.tag = tag_;
+        result.posMs = static_cast<double>(positionMs_);
+        result.atMs = st::audio::AudioEngine::qpcNowMs();
+        result.rate = playing_ ? 1.0 : 0.0;
+        return result;
+    }
+    bool acceptsWebm() const override { return false; }
+    bool requiresStream() const override { return false; }
+
+    void finishCurrent() {
+        const uint64_t finished = tag_;
+        tag_ = 0;
+        positionMs_ = durationMs_;
+        playing_ = false;
+        if (events_.onEnded && finished) events_.onEnded(finished, 0);
+    }
+
+    void failTag(uint64_t tag) {
+        if (events_.onError && tag)
+            events_.onError(st::audio::ErrorKind::Other, "simulated remote failure", tag);
+    }
+
+    std::vector<OpenCall> opened;
+    int preloadCalls = 0;
+    int clearPreloadCalls = 0;
+    int playCalls = 0;
+    int pauseCalls = 0;
+    int seekCalls = 0;
+
+private:
+    void emitState(st::audio::State state, uint64_t tag) {
+        if (events_.onState && tag) events_.onState(state, tag);
+    }
+
+    st::audio::EngineEvents events_;
+    uint64_t tag_ = 0;
+    int64_t positionMs_ = 0;
+    int64_t durationMs_ = 0;
+    float volume_ = 0.7f;
+    bool playing_ = false;
+};
+
+Track spotifyTrack(const std::string& id, const std::string& name) {
+    Track result;
+    result.id = id;
+    result.spotifyUri = id;
+    result.name = name;
+    result.artists = {{"spotify:artist:4V8Sr092TqfHkfAA5fXXqG", "Test Artist"}};
+    result.durationMs = 1200; // short on purpose: the remote output must still never prefetch a stream
+    return result;
+}
+
+void drainUi(unsigned ms = 40) { st::Dispatcher::pump(std::chrono::milliseconds(ms)); }
+
+void testRemoteOutputContract() {
+    std::printf("Player / Spotify remote-output contract (offline)\n");
+
+    st::Settings::get().shuffle = false;
+    st::Settings::get().repeat = st::RepeatMode::Off;
+    st::Settings::get().preloadNext = true;
+
+    st::youtube::MatchService matcher{YoutubeExplode::YoutubeClient()};
+    Player player(matcher);
+    auto output = std::make_shared<FakeSpotifyOutput>();
+    player.setRemoteOutput(output, false);
+
+    int errorCount = 0;
+    std::wstring lastError;
+    player.onError = [&](const std::wstring& message) {
+        ++errorCount;
+        lastError = message;
+    };
+
+    const Track first = spotifyTrack("spotify:track:1111111111111111111111", "First");
+    const Track second = spotifyTrack("spotify:track:2222222222222222222222", "Second");
+
+    player.playContext({first, second}, 0, {"spotify-test", L"Spotify contract"});
+    drainUi();
+    CHECK(player.current() && player.current()->id == first.id);
+    CHECK(player.status() == Status::Playing);
+    CHECK(output->opened.size() == 1);
+    CHECK(output->opened[0].uri == first.id);
+    CHECK(output->opened[0].streamUrl.empty());
+    CHECK(output->opened[0].tag != 0);
+
+    const uint64_t firstGenerationTag = output->opened[0].tag;
+    player.next();
+    drainUi();
+    CHECK(player.current() && player.current()->id == second.id);
+    CHECK(output->opened.size() == 2);
+    CHECK(output->opened[1].uri == second.id);
+
+    // Previous and next are ShadeTube queue operations, not Spotify's native queue controls.
+    player.previous();
+    drainUi();
+    CHECK(player.current() && player.current()->id == first.id);
+    CHECK(output->opened.size() == 3);
+    CHECK(output->opened[2].uri == first.id);
+    CHECK(output->opened[2].tag != firstGenerationTag);
+
+    // A late failure from the first open must not mark the third open of the same track as failed.
+    output->failTag(firstGenerationTag);
+    drainUi();
+    CHECK(player.status() == Status::Playing);
+    CHECK(errorCount == 0);
+    CHECK(player.current() && player.current()->id == first.id);
+
+    player.pause();
+    drainUi();
+    CHECK(output->pauseCalls == 1);
+    CHECK(player.status() == Status::Paused);
+    player.play();
+    drainUi();
+    CHECK(output->playCalls == 1);
+    CHECK(player.status() == Status::Playing);
+
+    player.seek(500);
+    drainUi();
+    CHECK(output->seekCalls == 1);
+    CHECK(output->positionMs() == 500);
+    player.setVolume(0.37f);
+    CHECK(std::abs(player.volume() - 0.37f) < 0.001f);
+
+    // A natural end advances the app-owned queue and opens the next Spotify URI.
+    output->finishCurrent();
+    CHECK(st::Dispatcher::pump(std::chrono::milliseconds(500), [&] {
+        return player.current() && player.current()->id == second.id && output->opened.size() == 4;
+    }));
+    CHECK(output->opened.size() == 4);
+    CHECK(output->opened.back().uri == second.id);
+
+    // This output has no media stream: even near the end, Player must not ask it to preload one.
+    drainUi(1300);
+    CHECK(output->preloadCalls == 0);
+
+    // MusicBrainz / YouTube Music / local ids without a confirmed Spotify URI fail closed.
+    Track unsupported;
+    unsupported.id = "5f1a9d42-0000-0000-0000-000000000001";
+    unsupported.name = "Unresolved open-catalog track";
+    unsupported.artists = {{"mb-artist", "Test Artist"}};
+    unsupported.durationMs = 1200;
+    int localLookups = 0;
+    player.localFileFor = [&](const std::string&) {
+        ++localLookups;
+        return std::wstring{};
+    };
+    const size_t opensBeforeUnsupported = output->opened.size();
+    player.playContext({unsupported}, 0, {"unsupported-test", L"Unsupported URI"});
+    CHECK(player.status() == Status::Error);
+    CHECK(player.current() && player.current()->id == unsupported.id);
+    CHECK(output->opened.size() == opensBeforeUnsupported);
+    CHECK(output->currentTag() == 0);
+    CHECK(localLookups == 0);
+    CHECK(!player.currentMatch().has_value());
+    CHECK(player.currentStream().url.empty());
+    CHECK(errorCount == 1);
+    CHECK(!lastError.empty());
+}
+
+} // namespace
+
+int main() {
+    st::testenv::utf8Console();
+    const fs::path root = st::testenv::tempDir() / ("shadetube_spotify_output_test_" + std::to_string(st::testenv::pid()));
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "profile", ec);
+    st::testenv::setEnv("SHADETUBE_DATA_DIR", root / "profile");
+
+    st::Dispatcher::init();
+    try {
+        testRemoteOutputContract();
+    } catch (const std::exception& e) {
+        std::printf("  FAIL  unexpected exception: %s\n", e.what());
+        ++g_failures;
+    }
+    st::Dispatcher::shutdown();
+    fs::remove_all(root, ec);
+
+    std::printf(g_failures ? "\n%d FAILED\n" : "\nall passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

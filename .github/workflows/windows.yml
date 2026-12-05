@@ -57,7 +57,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 10
         run: |
-          cmake --build build/Release --target library_test spotify_test mb_test
+          cmake --build build/Release --target library_test spotify_test mb_test spotify_output_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run offline catalog and persistence tests
@@ -72,6 +72,9 @@ jobs:
 
           & "build/Release/tests/musicbrainz/mb_test.exe" --offline
           if ($LASTEXITCODE -ne 0) { throw "MusicBrainz / ISRC fixture tests failed (exit $LASTEXITCODE)." }
+
+          & "build/Release/tests/spotifyoutput/spotify_output_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Player / Spotify remote-output contract tests failed (exit $LASTEXITCODE)." }
 
       - name: Stage sparse identity package files
         shell: pwsh
