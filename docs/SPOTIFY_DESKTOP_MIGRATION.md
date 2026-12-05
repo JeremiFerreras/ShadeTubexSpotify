@@ -77,7 +77,7 @@ The installer checks for an existing desktop executable, otherwise downloads Spo
 
 The sparse-package developer path is not production installer integration. The actual `ShadeTubeSetup.exe` does not yet register the GSMTC identity package. A production publisher identity/certificate and installer registration/unregistration work are still required before the output can be considered ready for general users. The current workflow validates compilation and packaging; it cannot prove playback/session control on a real Windows 10 machine.
 
-The user's requested Spicetify adblock reference remains deferred and has not been integrated. Spotify Desktop may still play ads according to the user's Spotify account and plan. ShadeTube's internal WASAPI DSP (EQ, crossfade, AutoMix and its spectrum tap) does not process Spotify Desktop's separate audio stream.
+The user's requested Spicetify adblock reference remains deferred and has not been integrated. Spotify Desktop may still play ads according to the user's Spotify account and plan. Cast-to-device connections are rejected while this Windows Spotify-only output is active, preventing a cast output from replacing Spotify and re-enabling YouTube stream resolution. ShadeTube's internal WASAPI DSP (EQ, crossfade, AutoMix and its spectrum tap) does not process Spotify Desktop's separate audio stream.
 
 ## First implementation acceptance checks
 
@@ -93,4 +93,4 @@ The user's requested Spicetify adblock reference remains deferred and has not be
 
 The Windows installer downloads the direct executable exposed by Spotify's official Windows download page: https://download.scdn.co/SpotifySetup.exe. The file is checked with Windows Authenticode trust verification and its signing certificate must identify "Spotify AB" before it is launched. The installed Spotify.exe is checked against the same publisher before setup continues. No undocumented silent arguments are passed; Spotify's own installer may display its own UI. An existing Spotify Desktop installation is not replaced or removed. ShadeTube uninstall never uninstalls Spotify.
 
-The setup's /S mode remains genuinely silent: when Spotify is absent, it fails with an explicit message instead of unexpectedly opening Spotify's interactive installer. Developer setup tests set SHADETUBE_SETUP_SANDBOX; this explicitly suppresses all external Spotify installation side effects in the isolated test sandbox.
+The downloader creates its staging directory before writing the installer and follows only HTTPS redirects to public hosts; the final binary still has to pass the Spotify AB signature check. The setup's /S mode remains genuinely silent: when Spotify is absent, it fails with an explicit message instead of unexpectedly opening Spotify's interactive installer. Developer setup tests set SHADETUBE_SETUP_SANDBOX; this explicitly suppresses all external Spotify installation side effects in the isolated test sandbox.
