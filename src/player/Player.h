@@ -207,6 +207,10 @@ public:
     // a position > 0 starts it there (podcast episodes continue where they were left).
     std::function<int64_t(const Track&)> startPositionFor;
 
+    // Spotify Desktop only: resolve a non-Spotify source ID (currently a MusicBrainz recording MBID) on a worker.
+    // Must return a single verified spotify:track URI or empty; empty/ambiguous results fail closed without YouTube.
+    std::function<std::string(const Track&, const YoutubeExplode::CancellationToken&)> spotifyUriResolver;
+
     // Resume support (last session). Set liveStreamFor first, so a restored station shows as live. Whatever plays is
     // stopped first (listen together gives a guest its own queue back this way).
     void restoreSession();
