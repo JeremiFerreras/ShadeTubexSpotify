@@ -70,8 +70,8 @@ jobs:
           try {
             powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Register -AppDirectory $appDirectory
             if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
-            & "build/Release/bin/ShadeTube.exe" --identity-check
-            if ($LASTEXITCODE -ne 0) { throw "ShadeTube did not receive package identity/globalMediaControl (exit $LASTEXITCODE)." }
+            $identityCheck = Start-Process -FilePath (Join-Path $appDirectory "ShadeTube.exe") -ArgumentList "--identity-check" -WindowStyle Hidden -Wait -PassThru
+            if ($identityCheck.ExitCode -ne 0) { throw "ShadeTube did not receive package identity/globalMediaControl (exit $($identityCheck.ExitCode))." }
             # Default mode runs payload, argument, engine, and silent-setup tests in isolated sandboxes.
             & "build/Release/tests/setup/setup_test.exe"
             if ($LASTEXITCODE -ne 0) { throw "ShadeTube full setup sandbox tests failed (exit $LASTEXITCODE)." }
@@ -82,8 +82,18 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Sparse identity cleanup failed (exit $LASTEXITCODE)." }
             if (Get-AppxPackage -Name ShadeTubeIdentity) { throw "The sparse identity package remained registered after cleanup." }
             if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") { throw "Sparse identity trust state remained after cleanup." }
-            $trustedCertificate = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $developerThumbprint
-            if ($trustedCertificate) { throw "The sparse identity developer certificate remained trusted after cleanup." }
+            $trustedStore = [System.Security.Cryptography.X509Certificates.X509Store]::new("TrustedPeople", [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)
+            $trustedStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+            try {
+              $trustedCertificates = $trustedStore.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $developerThumbprint, $false)
+              try {
+                if ($trustedCertificates.Count -gt 0) { throw "The sparse identity developer certificate remained trusted after cleanup." }
+              }
+              finally {
+                foreach ($trustedCertificate in $trustedCertificates) { $trustedCertificate.Dispose() }
+              }
+            }
+            finally { $trustedStore.Close() }
           }
 
       - name: Upload test executables
