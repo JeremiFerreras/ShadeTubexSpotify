@@ -24,6 +24,17 @@ if ($Action -eq "Uninstall") {
         Remove-AppxPackage -Package $package.PackageFullName
         Write-Host "Removed $($package.PackageFullName)"
     }
+    $assetDir = Join-Path $appDir "ShadeTubeIdentityAssets"
+    if (Test-Path $assetDir) { Remove-Item $assetDir -Recurse -Force }
+    $thumbFile = Join-Path $repoRoot "build/identity-dev/certificate-thumbprint.txt"
+    if (Test-Path $thumbFile) {
+        $thumb = (Get-Content $thumbFile -Raw).Trim()
+        $devCert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $thumb
+        if ($devCert) { Remove-Item ("Cert:\CurrentUser\My\" + $thumb) -Force }
+        $trustedCert = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $thumb
+        if ($trustedCert) { Remove-Item ("Cert:\CurrentUser\TrustedPeople\" + $thumb) -Force }
+        Remove-Item $thumbFile -Force
+    }
     if ($packages.Count -eq 0) { Write-Host "No package registration found for $PackageName." }
     exit 0
 }
@@ -60,6 +71,8 @@ $assetsDir = Join-Path $packageRoot "Assets"
 New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
 $manifestPath = Join-Path $packageRoot "AppxManifest.xml"
 $msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
+$thumbprintPath = Join-Path $outDir "certificate-thumbprint.txt"
+$externalAssets = Join-Path $appDir "ShadeTubeIdentityAssets"
 
 # The package has no Start-menu entry, but its manifest still needs valid PNG asset files.
 Add-Type -AssemblyName System.Drawing
@@ -68,7 +81,7 @@ foreach ($asset in @(
     @{ Name = "Square150x150Logo.png"; Size = 150 },
     @{ Name = "Square44x44Logo.png"; Size = 44 }
 )) {
-    $bitmap = New-Object System.Drawing.Bitmap($asset.Size, $asset.Size)
+    $bitmap = New-Object -TypeName System.Drawing.Bitmap -ArgumentList $asset.Size, $asset.Size
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     try {
         $graphics.Clear([System.Drawing.Color]::Transparent)
@@ -92,7 +105,7 @@ $manifest = @"
   <Properties>
     <DisplayName>ShadeTube</DisplayName>
     <PublisherDisplayName>ShadeTube</PublisherDisplayName>
-    <Logo>Assets\StoreLogo.png</Logo>
+    <Logo>ShadeTubeIdentityAssets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
   <Resources>
@@ -108,7 +121,7 @@ $manifest = @"
   </Capabilities>
   <Applications>
     <Application Id="ShadeTube" Executable="ShadeTube.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements AppListEntry="none" DisplayName="ShadeTube" Description="ShadeTube developer identity package" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+      <uap:VisualElements AppListEntry="none" DisplayName="ShadeTube" Description="ShadeTube developer identity package" BackgroundColor="transparent" Square150x150Logo="ShadeTubeIdentityAssets\Square150x150Logo.png" Square44x44Logo="ShadeTubeIdentityAssets\Square44x44Logo.png" />
     </Application>
   </Applications>
 </Package>
@@ -122,6 +135,7 @@ if (-not $cert) {
     $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(2) -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
 }
 
+Set-Content -Path $thumbprintPath -Value $cert.Thumbprint -NoNewline
 $trusted = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint
 if (-not $trusted) {
     $cerPath = Join-Path $outDir "ShadeTube.Developer.cer"
@@ -147,7 +161,13 @@ try {
     & $signTool verify /pa /v $msixPath
     if ($LASTEXITCODE -ne 0) { throw "SignTool verification failed with exit code $LASTEXITCODE." }
 
-    Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
+    # Sparse-package visual assets are resolved from the external location, not from inside the .msix.
+    New-Item -ItemType Directory -Force -Path $externalAssets | Out-Null
+    Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalAssets -Force
+
+    # A developer reinstall may reuse the same package version; unregister the previous test identity first.
+    Get-AppxPackage -Name $PackageName | Remove-AppxPackage
+    Add-AppxPackage -Path $msixPath -ExternalLocation $appDir
     Write-Host "Developer package identity registered for: $appDir"
     Write-Host "This self-signed identity is for local testing only; it is not suitable for distribution."
 }
