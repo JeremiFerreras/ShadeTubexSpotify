@@ -1062,4 +1062,36 @@ std::vector<Artist> parseSimilarArtists(const json& root, const std::string& sel
     return out;
 }
 
+
+std::vector<std::string> parseSpotifyTrackIds(const json& root) {
+    const json* rows = &root;
+    if (root.is_object()) {
+        const json& payload = get(root, "payload");
+        if (payload.is_array()) rows = &payload;
+        else if (get(root, "spotify_track_ids").is_array()) rows = nullptr; // one result object
+        else return {};
+    } else if (root.is_array() && !root.empty() && get(root[0], "data").is_array()) {
+        rows = &get(root[0], "data");
+    }
+    if (rows && !rows->is_array()) return {};
+
+    std::vector<std::string> out;
+    std::unordered_set<std::string> seen;
+    auto addIds = [&](const json& row) {
+        for (const auto& value : arr(row, "spotify_track_ids")) {
+            if (!value.is_string()) continue;
+            const std::string id = value.get<std::string>();
+            if (id.size() != 22) continue;
+            const bool base62 = std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+            });
+            if (base62 && seen.insert(id).second) out.push_back(id);
+        }
+    };
+
+    if (!rows) addIds(root);
+    else for (const auto& row : *rows) addIds(row);
+    return out;
+}
+
 } // namespace st::mb::detail
