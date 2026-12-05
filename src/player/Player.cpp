@@ -1296,6 +1296,9 @@ void Player::onEngineEnded(uint64_t finished, uint64_t next) {
 
 void Player::onEngineError(audio::ErrorKind kind, const std::string& message, uint64_t tag) {
     if (remote_ && !remote_->requiresStream()) {
+        // A Spotify Desktop request can fail after the user has already selected another track.
+        // Ignore that stale callback instead of marking the new track as failed or advancing its queue slot.
+        if (tag != currentTag_) return;
         lastError_ = message;
         status_ = Status::Error;
         pendingSeekMs_ = -1;
