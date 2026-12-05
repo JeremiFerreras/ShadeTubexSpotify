@@ -1,9 +1,9 @@
 #pragma once
 // Source-independent catalog models shared by every module (MusicBrainz client, local library, player, UI).
-// Catalog ids are MusicBrainz MBIDs (UUID strings), Spotify URIs ("spotify:<kind>:<id>") or YouTube Music ids
-// ("yt:<videoId>" songs, "ytm:album:" / "ytm:artist:" / "ytm:playlist:" collections; src/ytmusic). Audio always comes
-// from YouTube: a Track may carry its videoId (YouTube Music songs always do: that video plays, nothing is matched);
-// otherwise youtube::MatchService finds one from title/artist/duration.
+// Catalog ids are source identities: MusicBrainz MBIDs, Spotify URIs, YouTube Music ids
+// ("yt:<videoId>" songs, "ytm:album:" / "ytm:artist:" / "ytm:playlist:" collections), or local/import ids.
+// spotifyUri is a separate optional playback identity so a MusicBrainz/YTM row can keep its source id while
+// resolving to a Spotify Desktop track. ISRCs are matching evidence, never a replacement for the source id.
 // Strings are UTF-8.
 #include <cstdint>
 #include <string>
@@ -36,7 +36,9 @@ struct AlbumRef {
 
 struct Track {
     std::string id;                 // recording MBID, or "import:<hash>" for imported rows
-    std::string videoId;            // cached YouTube video (empty -> MatchService resolves)
+    std::string videoId;            // pinned YouTube video for the original YouTube playback path
+    std::string spotifyUri;         // optional resolved Spotify playback URI; source id above is preserved
+    std::vector<std::string> isrcs; // recording ISRCs (matching evidence; empty when source does not provide them)
     std::string name;
     std::vector<ArtistRef> artists;
     AlbumRef album;

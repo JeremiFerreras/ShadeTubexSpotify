@@ -83,6 +83,20 @@ The requested reference is https://github.com/rxri/spicetify-extensions/tree/mai
 
 This remains a tracked, deferred requirement and is not part of the initial playback bridge. Before any integration, review current compatibility, maintenance state, Spotify's current terms and distribution constraints. Do not bundle third-party Spotify modifications or silently patch Spotify's internal client. A compliant ad-free experience may require a Spotify plan that includes ad-free playback.
 
+## Phase 4 foundation: cross-catalog identity
+
+The data model now keeps three identities separate:
+
+- `Track::id` remains the source/catalog identity (MusicBrainz MBID, `yt:<videoId>`, Spotify URI, or local/import id).
+- `Track::isrcs` preserves recording ISRCs when MusicBrainz provides them. These are evidence for matching, not proof that two releases are identical.
+- `Track::spotifyUri` stores an optional `spotify:track:` playback identity without overwriting the source id. Spotify-native catalog results populate it directly; MusicBrainz results preserve their ISRCs for a future resolver.
+
+The fields are persisted in library/session track JSON. Older files without them continue to load.
+
+The planned resolver order is strict: (1) exact ISRC match where available, then (2) title + credited artist + duration with edition/version checks, then (3) accept only one high-confidence Spotify track. Ambiguous remasters, live versions, covers, edits, clean/explicit variants and duplicate editions must be rejected or shown for selection, never silently guessed. Resolved URIs should be cached by source provider + source id + market/account context, not by title alone.
+
+No automatic mapper has been enabled yet. YouTube Music tracks still have only their pinned YouTube video identity; local files, podcasts, episodes, radio/live streams and unsupported catalog rows remain unsupported by Spotify Desktop. The resolver must use ShadeTube's own authenticated Spotify catalog session, and it must not call the YouTube audio resolver as a fallback.
+
 ## Implementation status
 
 This branch currently contains the Windows-only experimental Spotify output and the interactive official Spotify Desktop installer flow. The Player passes Spotify track URIs to Spotify Desktop and does not resolve or prefetch YouTube audio for that output. Only `spotify:track:` entries are playable through this backend; MusicBrainz, YouTube Music, local files, radio and podcast entries are not converted into Spotify tracks.

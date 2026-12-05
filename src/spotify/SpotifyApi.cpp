@@ -90,6 +90,7 @@ std::string dateFrom(const json& date) {
 Track trackFrom(const json& d, const AlbumRef* albumCtx = nullptr) {
     Track t;
     t.id = str(d, "uri");
+    if (t.id.rfind("spotify:track:", 0) == 0) t.spotifyUri = t.id;
     t.name = str(d, "name");
     if (at(d, "trackDuration").is_object()) t.durationMs = integer(at(d, "trackDuration"), "totalMilliseconds");
     else if (at(d, "duration").is_object()) t.durationMs = integer(at(d, "duration"), "totalMilliseconds");

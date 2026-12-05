@@ -12,6 +12,7 @@
 //   timing     10 000 items (200 folders): model, every sort, filters
 //   library_test
 #include "app/LibrarySort.h"
+#include "app/CatalogJson.h"
 #include "core/Utf.h"
 
 #include "../TestEnv.h"
@@ -84,6 +85,25 @@ std::string ordered(const Model& m, Sort s, std::wstring filter = {}, std::strin
     q.filter = std::move(filter);
     q.root = std::move(root);
     return ids(m, m.order(q));
+}
+
+void testTrackPlaybackIdentitySerialization() {
+    st::catalog::Track source;
+    source.id = "9c7b0a23-236a-4fb3-880e-62896df12db4";
+    source.videoId = "abc12345678";
+    source.spotifyUri = "spotify:track:4uqlFpMPTKO6uAsX6qvK0l";
+    source.isrcs = {"USUM71703861", "GBAYE1700123"};
+    source.name = "Example";
+    const auto encoded = st::app::toJson(source);
+    const auto decoded = st::app::trackFromJson(encoded);
+    CHECK(decoded.id == source.id);
+    CHECK(decoded.videoId == source.videoId);
+    CHECK(decoded.spotifyUri == source.spotifyUri);
+    CHECK(decoded.isrcs == source.isrcs);
+
+    // Existing library/session files predate these optional fields and remain readable.
+    const auto legacy = st::app::trackFromJson(nlohmann::json{{"id", "legacy-mbid"}, {"n", "Legacy"}});
+    CHECK(legacy.id == "legacy-mbid" && legacy.spotifyUri.empty() && legacy.isrcs.empty());
 }
 
 void testIds() {
@@ -423,6 +443,7 @@ int main() {
     st::testenv::setEnv("SHADETUBE_DATA_DIR", g_dir);   // before anything asks paths::appData()
 
     testIds();
+    testTrackPlaybackIdentitySerialization();
     testRecentsTime();
     testSorts();
     testFolders();

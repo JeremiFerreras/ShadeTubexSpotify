@@ -461,6 +461,7 @@ std::vector<RecordingHit> parseRecordingHits(const json& root) {
         h.score = static_cast<double>(num(r, "score"));
         for (const auto& isrc : arr(r, "isrcs"))
             if (isrc.is_string()) h.isrcs.push_back(isrc.get<std::string>());
+        h.track.isrcs = h.isrcs;
 
         const json& releases = arr(r, "releases");
         h.releaseCount = static_cast<int>(releases.size());

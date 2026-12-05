@@ -198,6 +198,8 @@ static void offlineTests() {
 
         auto hits = d::parseRecordingHits(fixture("artist_recordings.json"));
         CHECK(hits.size() == 12);
+        CHECK(std::any_of(hits.begin(), hits.end(), [](const auto& hit) { return !hit.track.isrcs.empty(); }));
+        CHECK(std::any_of(tracks.begin(), tracks.end(), [](const auto& track) { return !track.isrcs.empty(); }));
         auto pop = d::parsePopularity(fixture("lb_popularity_recording.json"));
         CHECK(pop.size() == 2);
         CHECK(pop["9c7b0a23-236a-4fb3-880e-62896df12db4"] > 0);

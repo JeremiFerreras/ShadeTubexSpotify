@@ -32,7 +32,8 @@ static std::vector<ArtistRef> artistsFromJson(const json& j) {
 }
 
 json toJson(const Track& t) {
-    return {{"id", t.id},   {"v", t.videoId},      {"n", t.name},       {"a", artistsToJson(t.artists)},
+    return {{"id", t.id},   {"v", t.videoId},      {"sp", t.spotifyUri}, {"isrc", t.isrcs},
+            {"n", t.name}, {"a", artistsToJson(t.artists)},
             {"al", {{"id", t.album.id}, {"n", t.album.name}, {"img", imagesToJson(t.album.images)}}},
             {"d", t.durationMs}, {"e", t.explicitContent}, {"t", t.addedAt}, {"no", t.trackNumber}};
 }
@@ -42,6 +43,11 @@ Track trackFromJson(const json& j) {
     if (!j.is_object()) return t;
     t.id = j.value("id", "");
     t.videoId = j.value("v", "");
+    t.spotifyUri = j.value("sp", "");
+    if (const auto isrc = j.find("isrc"); isrc != j.end() && isrc->is_array()) {
+        for (const auto& value : *isrc)
+            if (value.is_string()) t.isrcs.push_back(value.get<std::string>());
+    }
     t.name = j.value("n", "");
     t.artists = artistsFromJson(j.value("a", json::array()));
     if (auto al = j.find("al"); al != j.end() && al->is_object()) {

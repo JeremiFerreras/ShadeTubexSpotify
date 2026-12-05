@@ -787,7 +787,10 @@ static void testSearchFixtures() {
                                        json{{"item", {{"__typename", "ArtistResponseWrapper"},
                                                        {"data", {{"__typename", "Artist"}, {"uri", "spotify:artist:y"}}}}}}})}}}};
         CHECK(Api::parseSearch(episodeOnTop).topResult.empty());
-        if (r.tracks.size() == 2) CHECK(r.tracks[0].id == "spotify:track:4uqlFpMPTKO6uAsX6qvK0l" && !r.tracks[0].artists.empty());
+        if (r.tracks.size() == 2) {
+            CHECK(r.tracks[0].id == "spotify:track:4uqlFpMPTKO6uAsX6qvK0l" && !r.tracks[0].artists.empty());
+            CHECK(r.tracks[0].spotifyUri == r.tracks[0].id);
+        }
         // contentRating: "NONE" here; the same answer with one song rated "EXPLICIT" (İçerik filtreleri' "E").
         if (r.tracks.size() == 2) CHECK(!r.tracks[0].explicitContent && !r.tracks[1].explicitContent);
         {
