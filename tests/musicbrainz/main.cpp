@@ -84,25 +84,23 @@ static void offlineTests() {
         t.artists = {{"1", "A"}, {"2", "B"}};
         CHECK(t.artistLine() == "A, B");
     }
-    // ListenBrainz Labs' Spotify ID mapping: preserve distinct valid candidates and never choose the first
-    // candidate when an endpoint response is ambiguous or malformed.
+    // Spotify playback mappings come only from curated MusicBrainz recording URL relationships.
     {
-        const auto unique = d::parseSpotifyTrackIds(
-            d::json::parse(R"([{"recording_mbid":"5f1a9d42-0000-0000-0000-000000000001","spotify_track_ids":["3n3Ppam7vgaVa1iaRUc9Lp"]}])"));
+        const auto unique = d::parseSpotifyTrackIdsFromRecording(d::json::parse(
+            R"({"relations":[{"type":"free streaming","url":{"resource":"https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp?si=abc"}},{"type":"social network","url":{"resource":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"}}]})"));
         CHECK((unique == std::vector<std::string>{"3n3Ppam7vgaVa1iaRUc9Lp"}));
 
-        const auto duplicate = d::parseSpotifyTrackIds(
-            d::json::parse(R"([{"spotify_track_ids":["3n3Ppam7vgaVa1iaRUc9Lp","3n3Ppam7vgaVa1iaRUc9Lp"]}])"));
+        const auto duplicate = d::parseSpotifyTrackIdsFromRecording(d::json::parse(
+            R"({"relations":[{"type":"free streaming","url":{"resource":"https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp"}},{"type":"streaming","url":{"resource":"https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp"}}]})"));
         CHECK((duplicate == std::vector<std::string>{"3n3Ppam7vgaVa1iaRUc9Lp"}));
 
-        const auto ambiguous = d::parseSpotifyTrackIds(
-            d::json::parse(R"([{"spotify_track_ids":["3n3Ppam7vgaVa1iaRUc9Lp","4uLU6hMCjMI75M1A2tKUQC"]}])"));
-        CHECK(ambiguous.size() == 2);   // caller must refuse this result
+        const auto ambiguous = d::parseSpotifyTrackIdsFromRecording(d::json::parse(
+            R"({"relations":[{"type":"free streaming","url":{"resource":"https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp"}},{"type":"streaming","url":{"resource":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"}}]})"));
+        CHECK(ambiguous.size() == 2);   // caller must refuse multiple curated targets
 
-        const auto malformed = d::parseSpotifyTrackIds(
-            d::json::parse(R"([{"spotify_track_ids":["not-a-spotify-id","3n3Ppam7vgaVa1iaRUc9L!"]}])"));
+        const auto malformed = d::parseSpotifyTrackIdsFromRecording(d::json::parse(
+            R"({"relations":[{"type":"free streaming","url":{"resource":"https://evil.example/track/3n3Ppam7vgaVa1iaRUc9Lp"}},{"type":"free streaming","url":{"resource":"https://open.spotify.com/track/not-a-valid-id"}},{"type":"social network","url":{"resource":"https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"}}]})"));
         CHECK(malformed.empty());
-        CHECK(d::parseSpotifyTrackIds(d::json::parse(R"({"spotify_track_ids":"not-an-array"})")).empty());
         CHECK(mb::spotifyTrackUriFromRecordingMbid("not-a-recording-mbid").empty()); // rejected before HTTP
     }
     // Queries
