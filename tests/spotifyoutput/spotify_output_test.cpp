@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -255,6 +256,35 @@ void testRemoteOutputContract() {
     CHECK(player.current() && player.current()->id == mapped.id);
     CHECK(player.current() && player.current()->spotifyUri == mappedUri);
     CHECK(localLookups == 0);
+
+    // Pause while a mapping is pending must survive the asynchronous completion. Resume should use the
+    // already-opened session, not restart the mapping request or begin playback unexpectedly.
+    Track pauseDuringResolve;
+    pauseDuringResolve.id = "5f1a9d42-0000-0000-0000-000000000002";
+    pauseDuringResolve.name = "Pause during mapping";
+    pauseDuringResolve.artists = {{"mb-artist", "Test Artist"}};
+    pauseDuringResolve.durationMs = 1200;
+    std::promise<std::string> mappingPromise;
+    const auto mappingFuture = mappingPromise.get_future().share();
+    player.spotifyUriResolver = [mappingFuture](const Track&, const YoutubeExplode::CancellationToken&) {
+        return mappingFuture.get();
+    };
+    const size_t opensBeforePausedMapping = output->opened.size();
+    player.playContext({pauseDuringResolve}, 0, {"pause-during-resolve", L"Pause during resolver"});
+    player.pause();
+    mappingPromise.set_value("spotify:track:4444444444444444444444");
+    CHECK(st::Dispatcher::pump(std::chrono::milliseconds(1000), [&] {
+        return output->opened.size() == opensBeforePausedMapping + 1;
+    }));
+    drainUi();
+    CHECK(output->opened.size() == opensBeforePausedMapping + 1);
+    CHECK(!output->opened.back().autoplay);
+    CHECK(player.status() == Status::Paused);
+    const int playCallsBeforeResume = output->playCalls;
+    player.play();
+    drainUi();
+    CHECK(output->playCalls == playCallsBeforeResume + 1);
+    CHECK(player.status() == Status::Playing);
 
     // YouTube Music metadata / arbitrary source IDs are not title-matched; an empty or ambiguous result stays closed.
     Track unsupported;
