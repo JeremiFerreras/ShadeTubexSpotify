@@ -41,6 +41,15 @@ bool samePath(const fs::path& a, const fs::path& b) {
     return fs::equivalent(a, b, ec) || iequals(a.lexically_normal().wstring(), b.lexically_normal().wstring());
 }
 
+fs::path knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR raw = nullptr;
+    fs::path result;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &raw)) && raw)
+        result = raw;
+    if (raw) CoTaskMemFree(raw);
+    return result;
+}
+
 fs::path nearestExisting(fs::path p) {
     std::error_code ec;
     p = fs::absolute(p, ec);
@@ -139,14 +148,14 @@ void verifySpotifyPublisher(const fs::path& file) {
     WINTRUST_DATA trust{};
     trust.cbStruct = sizeof(trust);
     trust.dwUIChoice = WTD_UI_NONE;
-    trust.fdwRevocationChecks = WTD_REVOKE_NONE;
+    trust.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
     trust.dwUnionChoice = WTD_CHOICE_FILE;
     trust.dwStateAction = WTD_STATEACTION_VERIFY;
     trust.pFile = &fileInfo;
     GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    const LONG status = WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+    const LONG status = WinVerifyTrust(reinterpret_cast<HWND>(INVALID_HANDLE_VALUE), &action, &trust);
     trust.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+    WinVerifyTrust(reinterpret_cast<HWND>(INVALID_HANDLE_VALUE), &action, &trust);
     if (status != ERROR_SUCCESS)
         throw std::runtime_error(std::format("Spotify installer Authenticode verification failed (0x{:08X})",
                                              static_cast<unsigned long>(status)));
@@ -245,7 +254,9 @@ void installSpotifyDesktop(const fs::path& staging) {
                 lastVerifyError = e.what();
             }
         }
-        if (WaitForSingleObject(process.hProcess, 250) == WAIT_FAILED) break;
+        const DWORD wait = WaitForSingleObject(process.hProcess, 250);
+        if (wait == WAIT_FAILED) break;
+        if (wait == WAIT_OBJECT_0) Sleep(250);  // bootstrapper exited; the desktop app may still be finishing installation
     }
     DWORD exitCode = STILL_ACTIVE;
     GetExitCodeProcess(process.hProcess, &exitCode);
@@ -368,6 +379,7 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
 
         const Existing before = detect();
         const bool sandbox = setupSandboxActive();
+        const bool spotifyStepShown = !before.spotifyInstalled;
         if (!before.spotifyInstalled && sandbox) {
             // setup_test deliberately keeps every operation inside its sandbox; it must never install external apps.
             ST_LOG_INFO("setup", "Spotify installation skipped inside the setup test sandbox");
@@ -383,7 +395,7 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         // Every running ShadeTube quits first (each saves its settings, library and queue on the way out): the files
         // are replaced, and the settings it would write at its exit are shared by every copy.
         if (!before.running.empty()) {
-            report(Step::Close, 0.08f);
+            report(Step::Close, spotifyStepShown ? 0.13f : 0.08f);
             if (!installer::closeInstances(before.running)) {
                 // Not fatal: the installed exe is renamed away (install() -> swapExe) and the new one is in place for
                 // the next start; the parked file is removed then.
