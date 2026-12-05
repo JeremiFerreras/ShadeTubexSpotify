@@ -256,7 +256,7 @@ void runSparseIdentityAction(const fs::path& appDir, const wchar_t* action) {
     if (exitCode != 0)
         throw std::runtime_error(std::format("Windows package identity helper failed (exit code {}).", exitCode));
 
-    ST_LOG_INFO("install", "sparse media-control identity {} for {}", action, toUtf8(appDir.wstring()));
+    ST_LOG_INFO("install", "sparse media-control identity {} for {}", toUtf8(action), toUtf8(appDir.wstring()));
 }
 
 std::wstring regString(HKEY key, const wchar_t* name) {
