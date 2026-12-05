@@ -47,19 +47,26 @@ jobs:
           $env:CMAKE_EXTRA_ARGS = "-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"
           cmd /c "build.bat Release setup_test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $identityScript = "tools/windows/sparse-package-dev.ps1"
           $appDirectory = (Resolve-Path "build/Release/bin").Path
-          powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -AppDirectory $appDirectory -PackageName ShadeTubeIdentity -Publisher CN=ShadeTubeDeveloperTesting
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $identityDirectory = (Resolve-Path "build/Release/src/setup/identity").Path
+          Copy-Item (Join-Path $identityDirectory "ShadeTube.Identity.msix") $appDirectory -Force
+          Copy-Item (Join-Path $identityDirectory "ShadeTube.Developer.cer") $appDirectory -Force
+          $identityScript = "tools/windows/register-sparse-package.ps1"
+          $registered = $false
           try {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Register -AppDirectory $appDirectory
+            if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
+            $registered = $true
             & "build/Release/bin/ShadeTube.exe" --identity-check
             if ($LASTEXITCODE -ne 0) { throw "ShadeTube did not receive package identity/globalMediaControl (exit $LASTEXITCODE)." }
             & "build/Release/tests/setup/setup_test.exe" engine silent
             if ($LASTEXITCODE -ne 0) { throw "ShadeTube setup sandbox tests failed (exit $LASTEXITCODE)." }
           }
           finally {
-            powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Uninstall -AppDirectory $appDirectory -PackageName ShadeTubeIdentity
-            if ($LASTEXITCODE -ne 0) { Write-Warning "Developer package cleanup returned exit code $LASTEXITCODE." }
+            if ($registered) {
+              powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Unregister -AppDirectory $appDirectory
+              if ($LASTEXITCODE -ne 0) { Write-Warning "Sparse identity cleanup returned exit code $LASTEXITCODE." }
+            }
           }
 
       - name: Upload test executables
