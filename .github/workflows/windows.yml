@@ -41,20 +41,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build ShadeTube, Setup and setup_test
-        shell: cmd
-        run: build.bat Release setup_test
-
-      - name: Validate sparse identity build and package
+      - name: Build identity-aware ShadeTube, Setup and setup_test
         shell: pwsh
         run: |
-          cmake -S . -B build/Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTube.Identity -DST_SPARSE_PACKAGE_PUBLISHER="CN=ShadeTube Developer Testing"
+          $env:CMAKE_EXTRA_ARGS = "-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"
+          cmd /c "build.bat Release setup_test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # setup_test depends on both app and setup; rebuilding it repacks the identity-aware ShadeTube.exe
-          # into ShadeTubeSetup.exe, not just the standalone application.
-          cmake --build build/Release --target setup_test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -AppDirectory build/Release/bin -PackageOnly
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -AppDirectory build/Release/bin -PackageName ShadeTubeIdentity -Publisher CN=ShadeTubeDeveloperTesting -PackageOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "build/Release/tests/setup/setup_test.exe" engine silent
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
