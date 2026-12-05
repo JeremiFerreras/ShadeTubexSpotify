@@ -338,9 +338,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     int64_t lastPosition = 0;
     int64_t lastDuration = 0;
     bool volumePending = true;
+    // Commands remain local while Spotify has no session. This keeps their order without
+    // keeping commands_ non-empty (which would turn the timed wait into a busy loop).
+    std::deque<Command> pendingCommands;
 
     while (!stop.stop_requested()) {
-        std::deque<Command> commands;
+        std::deque<Command> commands = std::move(pendingCommands);
         std::optional<Request> request;
         bool applyVolumeNow = false;
         {
@@ -349,7 +352,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 return stop.stop_requested() || !commands_.empty() || volumeDirty_;
             });
             if (stop.stop_requested()) break;
-            commands.swap(commands_);
+            commands.insert(commands.end(), commands_.begin(), commands_.end());
+            commands_.clear();
             request = request_;
             if (volumeDirty_) {
                 volumeDirty_ = false;
@@ -476,10 +480,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             // The Spotify client can take a moment to expose its GSMTC session after a URI is opened.
             // Do not consume transport commands before that session exists; replay them in order once
             // Windows makes the Spotify session available.
-            if (!commands.empty()) {
-                std::lock_guard lock(mutex_);
-                commands_.insert(commands_.begin(), commands.begin(), commands.end());
-            }
+            if (!commands.empty()) pendingCommands = std::move(commands);
 
             playing_.store(false, std::memory_order_relaxed);
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
