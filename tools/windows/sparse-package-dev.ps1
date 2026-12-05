@@ -80,9 +80,10 @@ if (-not $sdk) { throw "Windows SDK MakeAppx.exe and SignTool.exe were not found
 $outDir = Join-Path $repoRoot "build/identity-dev"
 $packageRoot = Join-Path $outDir "package"
 $assetsDir = Join-Path $outDir "assets"
+$packageAssets = Join-Path $packageRoot "Assets"
 if (Test-Path $packageRoot) { Remove-Item $packageRoot -Recurse -Force }
 if (Test-Path $assetsDir) { Remove-Item $assetsDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $packageRoot, $assetsDir | Out-Null
+New-Item -ItemType Directory -Force -Path $packageAssets, $assetsDir | Out-Null
 $manifestPath = Join-Path $packageRoot "AppxManifest.xml"
 $msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
 $thumbprintPath = Join-Path $outDir "certificate-thumbprint.txt"
@@ -106,6 +107,8 @@ foreach ($asset in @(
         $bitmap.Dispose()
     }
 }
+# The package-level Logo property is the one asset that must remain inside the sparse MSIX.
+Copy-Item (Join-Path $assetsDir "StoreLogo.png") -Destination $packageAssets -Force
 
 $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -180,7 +183,8 @@ try {
 
     # Sparse-package visual assets are resolved from the external location, not from inside the .msix.
     New-Item -ItemType Directory -Force -Path $externalAssets | Out-Null
-    Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalAssets -Force
+    Copy-Item (Join-Path $assetsDir "Square150x150Logo.png") -Destination $externalAssets -Force
+    Copy-Item (Join-Path $assetsDir "Square44x44Logo.png") -Destination $externalAssets -Force
 
     if ($PackageOnly) {
         Write-Host "Sparse identity package built and signed: $msixPath"
