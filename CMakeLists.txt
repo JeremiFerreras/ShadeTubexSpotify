@@ -55,6 +55,7 @@ add_subdirectory(external/libvorbis EXCLUDE_FROM_ALL)
 
 # ---- Common compile settings for our own targets ----------------------------------------------
 add_library(st_options INTERFACE)
+option(ST_ENABLE_LTO "Enable MSVC whole-program optimization (/GL + /LTCG) in Release builds" ON)
 target_include_directories(st_options INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/external/YoutubeExplode/third_party)   # nlohmann/json
@@ -65,9 +66,15 @@ if(MSVC)
     target_compile_definitions(st_options INTERFACE
         UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
         _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A00000B)
-    # Release: whole-program optimisation, small & fast.
-    target_compile_options(st_options INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:/GL /Gy /Gw /O2>)
-    target_link_options(st_options INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:/LTCG /OPT:REF /OPT:ICF>)
+    # Keep per-translation-unit Release optimisation and dead-code folding in every Release build.
+    target_compile_options(st_options INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:/Gy /Gw /O2>)
+    target_link_options(st_options INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF /OPT:ICF>)
+    # Whole-program optimisation is valuable for final distribution builds but makes the final link much slower.
+    # CI and iterative development can disable only LTCG while retaining /O2 and the linker optimisations above.
+    if(ST_ENABLE_LTO)
+        target_compile_options(st_options INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:/GL>)
+        target_link_options(st_options INTERFACE $<$<CONFIG:Release,RelWithDebInfo>:/LTCG>)
+    endif()
 else()
     # GCC / Clang. Sources are UTF-8 (Turkish text in literals); wchar_t is 32-bit here (UTF-32 std::wstring).
     target_compile_options(st_options INTERFACE
