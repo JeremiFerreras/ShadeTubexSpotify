@@ -1,0 +1,142 @@
+[CmdletBinding()]
+param(
+    [ValidateSet("Install", "Uninstall", "Status")]
+    [string]$Action = "Install",
+    [string]$AppDirectory = "build/Release/bin",
+    [string]$PackageName = "ShadeTube.Identity",
+    [string]$Publisher = "CN=ShadeTube Developer Testing",
+    [string]$PackageVersion = "0.15.0.0"
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
+$appDir = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $AppDirectory))
+$osBuild = [Environment]::OSVersion.Version.Build
+
+if ($Action -eq "Status") {
+    Get-AppxPackage -Name $PackageName | Select-Object Name, PackageFullName, Publisher, Version
+    exit 0
+}
+
+if ($Action -eq "Uninstall") {
+    $packages = @(Get-AppxPackage -Name $PackageName)
+    foreach ($package in $packages) {
+        Remove-AppxPackage -Package $package.PackageFullName
+        Write-Host "Removed $($package.PackageFullName)"
+    }
+    if ($packages.Count -eq 0) { Write-Host "No package registration found for $PackageName." }
+    exit 0
+}
+
+if ($osBuild -lt 19041) {
+    throw "Sparse package external-location support requires Windows 10 build 19041 or later. Current build: $osBuild."
+}
+if (-not (Test-Path (Join-Path $appDir "ShadeTube.exe") -PathType Leaf)) {
+    throw "ShadeTube.exe was not found in '$appDir'. Build ShadeTube first and pass its bin directory."
+}
+if ($PackageName -notmatch '^[A-Za-z0-9.-]+$') {
+    throw "PackageName may contain only letters, digits, dots and hyphens."
+}
+if ($Publisher -match '[<>&"]') {
+    throw "Publisher must be a plain certificate subject such as CN=ShadeTube Developer Testing."
+}
+if ($PackageVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw "PackageVersion must have four numeric components, for example 0.15.0.0."
+}
+
+$sdkRoot = Join-Path \${env:ProgramFiles(x86)} "Windows Kits/10/bin"
+$sdk = Get-ChildItem $sdkRoot -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+    Sort-Object { [version]$_.Name } -Descending |
+    Where-Object {
+        (Test-Path (Join-Path $_.FullName "x64/MakeAppx.exe")) -and
+        (Test-Path (Join-Path $_.FullName "x64/SignTool.exe"))
+    } | Select-Object -First 1
+if (-not $sdk) { throw "Windows SDK MakeAppx.exe and SignTool.exe were not found under '$sdkRoot'." }
+
+$outDir = Join-Path $repoRoot "build/identity-dev"
+$packageRoot = Join-Path $outDir "package"
+$assetsDir = Join-Path $packageRoot "Assets"
+New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+$manifestPath = Join-Path $packageRoot "AppxManifest.xml"
+$msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
+
+# The package has no Start-menu entry; these minimal PNGs satisfy the manifest schema.
+$pixel = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQmAAAAAASUVORK5CYII=")
+foreach ($name in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png")) {
+    [System.IO.File]::WriteAllBytes((Join-Path $assetsDir $name), $pixel)
+}
+
+$manifest = @"
+<?xml version="1.0" encoding="utf-8"?>
+<Package IgnorableNamespaces="uap uap7 uap10"
+ xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:uap7="http://schemas.microsoft.com/appx/manifest/uap/windows10/7"
+ xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
+  <Identity Name="$PackageName" Publisher="$Publisher" Version="$PackageVersion" ProcessorArchitecture="neutral" />
+  <Properties>
+    <DisplayName>ShadeTube</DisplayName>
+    <PublisherDisplayName>ShadeTube</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <uap7:Capability Name="globalMediaControl" />
+  </Capabilities>
+  <Applications>
+    <Application Id="ShadeTube" Executable="ShadeTube.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements AppListEntry="none" DisplayName="ShadeTube" Description="ShadeTube developer identity package" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+</Package>
+"@
+[System.IO.File]::WriteAllText($manifestPath, $manifest, [System.Text.UTF8Encoding]::new($false))
+
+$cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
+    $_.Subject -eq $Publisher -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30)
+} | Sort-Object NotAfter -Descending | Select-Object -First 1
+if (-not $cert) {
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(2) -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+}
+
+$trusted = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint
+if (-not $trusted) {
+    $cerPath = Join-Path $outDir "ShadeTube.Developer.cer"
+    Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
+    Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
+}
+
+$pfxPath = Join-Path $env:TEMP ("ShadeTube-dev-" + [guid]::NewGuid().ToString("N") + ".pfx")
+$pfxPasswordText = [guid]::NewGuid().ToString("N") + "A!"
+$pfxPassword = ConvertTo-SecureString $pfxPasswordText -AsPlainText -Force
+try {
+    Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pfxPassword -Force | Out-Null
+    if (Test-Path $msixPath) { Remove-Item $msixPath -Force }
+
+    $makeAppx = Join-Path $sdk.FullName "x64/MakeAppx.exe"
+    $signTool = Join-Path $sdk.FullName "x64/SignTool.exe"
+    $pack = Start-Process -FilePath $makeAppx -ArgumentList @("pack", "/o", "/d", $packageRoot, "/nv", "/p", $msixPath) -Wait -PassThru -NoNewWindow
+    if ($pack.ExitCode -ne 0) { throw "MakeAppx failed with exit code $($pack.ExitCode)." }
+
+    $sign = Start-Process -FilePath $signTool -ArgumentList @("sign", "/fd", "SHA256", "/f", $pfxPath, "/p", $pfxPasswordText, $msixPath) -Wait -PassThru -NoNewWindow
+    if ($sign.ExitCode -ne 0) { throw "SignTool signing failed with exit code $($sign.ExitCode)." }
+
+    $verify = Start-Process -FilePath $signTool -ArgumentList @("verify", "/pa", "/v", $msixPath) -Wait -PassThru -NoNewWindow
+    if ($verify.ExitCode -ne 0) { throw "SignTool verification failed with exit code $($verify.ExitCode)." }
+
+    Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
+    Write-Host "Developer package identity registered for: $appDir"
+    Write-Host "This self-signed identity is for local testing only; it is not suitable for distribution."
+}
+finally {
+    if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
+}
