@@ -133,7 +133,7 @@ static void testTotp() {
 
 static void testYtmRecordingMatch() {
     std::printf("YouTube Music -> Spotify strict recording match:\n");
-    Track source;
+    catalog::Track source;
     source.id = "yt:dQw4w9WgXcQ";
     source.videoId = "dQw4w9WgXcQ";
     source.name = "Example Song";
@@ -141,7 +141,7 @@ static void testYtmRecordingMatch() {
     source.album.name = "Example Album";
     source.durationMs = 182000;
 
-    Track spotify;
+    catalog::Track spotify;
     spotify.id = "spotify:track:0123456789012345678901";
     spotify.spotifyUri = spotify.id;
     spotify.name = "example-song";
@@ -154,7 +154,7 @@ static void testYtmRecordingMatch() {
     CHECK(Api::selectUniqueYtmMatch(source, one) == spotify.id);
     one.results.tracks.push_back(spotify); // duplicate rows for the same Spotify URI are still one identity
     CHECK(Api::selectUniqueYtmMatch(source, one) == spotify.id);
-    Track second = spotify;
+    catalog::Track second = spotify;
     second.id = "spotify:track:1123456789012345678901";
     one.results.tracks.push_back(second);
     CHECK(Api::selectUniqueYtmMatch(source, one).empty()); // two strong IDs are ambiguous
