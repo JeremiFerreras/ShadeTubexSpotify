@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
+
+# sccache's MSVC support needs embedded debug information (/Z7), selected before languages are enabled.
+cmake_policy(SET CMP0141 NEW)
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+
 project(ShadeTube VERSION 0.15.0 LANGUAGES CXX C)   # C: the vendored Xiph decoders
 
 # Fast Windows CI links can use LLVM's MSVC-compatible linker without changing the compiler or ABI.
@@ -32,12 +37,6 @@ if(WIN32 AND ST_USE_LLD)
     set(CMAKE_CXX_USING_LINKER_MODE TOOL)
     set(CMAKE_LINKER_TYPE LLD CACHE STRING "Use LLVM lld-link for Windows executables" FORCE)
     message(STATUS "ShadeTube fast-link profile: ${ST_LLD_LINKER} (MSVC /GL + /LTCG disabled)")
-endif()
-
-# sccache needs embedded MSVC debug information instead of a shared compiler PDB for Debug configurations.
-# This does not add debug information to Release builds.
-if(MSVC)
-    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
