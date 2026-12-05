@@ -8,9 +8,7 @@ The installer must not redistribute modified Spotify binaries. When Spotify is a
 
 ## Windows API packaging prerequisite
 
-The first GSMTC bridge is a prototype, not yet validated in the current installer model.
-
-Microsoft lists the `globalMediaControl` app capability as required for the `Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager` APIs. ShadeTube currently installs as an unpackaged Win32 application with a traditional EXE manifest, so access must not be assumed to work merely because the API exists on Windows 10.
+The GSMTC bridge requires the Windows `globalMediaControl` app capability. ShadeTube remains a traditional Win32 application, so the capability is supplied through a sparse MSIX package identity with external location rather than by replacing the existing EXE installer.
 
 The chosen technical path is a **sparse MSIX / package identity with external location**:
 - Keep the existing `ShadeTubeSetup.exe` and its current installation directory.
@@ -19,7 +17,9 @@ The chosen technical path is a **sparse MSIX / package identity with external lo
 - Register the identity package against the actual ShadeTube installation directory during install/update; unregister it during uninstall.
 - Verify that the identity-package publisher matches the signing certificate and that update/uninstall/repair preserve a consistent package identity.
 
-**Developer groundwork now exists on this branch:** CMake can embed the matching `msix` identity metadata in the EXE manifest when `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON`. The developer script `tools/windows/sparse-package-dev.ps1` builds, self-signs and registers a local-only identity package. It uses a self-signed certificate trusted only in the current user's `TrustedPeople` store; it is not a release signing solution and must never be bundled as a production trust anchor. The default build remains unpackaged.
+**The branch now wires this lifecycle into the installer when the sparse-identity build option is enabled.** CMake embeds matching `msix` identity metadata in the EXE manifest, builds the sparse package, and includes the package, its public certificate, external logos and registration helper in the ShadeTube setup payload. The shared installer copies those files and registers the package against the selected install directory; uninstall removes the package and only certificates tracked as added by ShadeTube. `SetupEngine` rejects Windows builds earlier than 19041 before modifying the installation. The default build without `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON` remains unpackaged and does not add this package lifecycle.
+
+The current generated package uses a self-signed developer certificate. It is suitable only for controlled developer/CI testing, not public distribution. Do not ship this CI identity as a production trust anchor; a release requires a real publisher identity and a trusted signing certificate whose subject matches the package publisher.
 
 To test locally, configure the same package name and publisher in both the app build and the developer script, then rebuild before registering the identity package:
 
@@ -43,7 +43,7 @@ The script creates a local self-signed certificate and adds its public part to t
 powershell -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -Action Uninstall -AppDirectory "$env:LOCALAPPDATA\Programs\ShadeTube"
 ```
 
-The actual ShadeTube installer does **not** register a package yet: production integration remains blocked on selecting a real publisher identity and obtaining a trusted signing certificate.
+The branch's `ShadeTubeSetup.exe` does register the sparse package when built with `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON`, and the shared uninstall path unregisters it. The current package is developer-signed; production distribution remains blocked on choosing the publisher identity and obtaining a trusted release-signing certificate.
 
 Microsoft documents package identity with external location starting on Windows 10, version 2004 (build 19041). The GSMTC API itself dates to Windows 10, version 1809, but that does **not** remove the package-capability requirement. Windows 10 builds earlier than 19041 need a separately validated fallback; do not claim GSMTC support on them.
 
@@ -89,7 +89,7 @@ This branch currently contains the Windows-only experimental Spotify output and 
 
 The installer checks for an existing desktop executable, otherwise downloads Spotify's official Windows installer, validates its Authenticode chain and the Spotify AB publisher, then launches Spotify's installer UI. It does not remove Spotify when ShadeTube is uninstalled. The ShadeTube Spotify WebView2 session remains separate from the Spotify Desktop sign-in.
 
-The sparse-package developer path is not production installer integration. The actual `ShadeTubeSetup.exe` does not yet register the GSMTC identity package. A production publisher identity/certificate and installer registration/unregistration work are still required before the output can be considered ready for general users. The current workflow builds the application, installer and setup test target; it validates the sparse package format and runs the install-engine and silent-setup sandbox tests. It cannot prove Spotify playback/session control on a real Windows 10 machine or register the development identity package on the user's PC.
+The installer lifecycle is now connected for identity-enabled builds: setup copies the MSIX, public developer certificate, logos and helper, then registers the package after copying; uninstall unregisters it and cleans only the helper-managed per-user trust entries. CI builds this identity-enabled configuration, attempts real package registration on its Windows runner, checks that ShadeTube receives package identity and can enumerate GSMTC sessions, runs install-engine and silent-setup sandbox tests, and uploads the two executables after success. This still does not prove Spotify playback/session control with an actual signed-in Spotify Desktop client. The generated identity is developer-signed and is not suitable for a public release.
 
 The user's requested Spicetify adblock reference remains deferred and has not been integrated. Spotify Desktop may still play ads according to the user's Spotify account and plan. Cast-to-device connections are rejected while this Windows Spotify-only output is active, preventing a cast output from replacing Spotify and re-enabling YouTube stream resolution. ShadeTube's internal WASAPI DSP (EQ, crossfade, AutoMix and its spectrum tap) does not process Spotify Desktop's separate audio stream.
 
@@ -101,7 +101,7 @@ The user's requested Spicetify adblock reference remains deferred and has not be
 - Play, pause, next, previous, seek and process volume are routed to Spotify Desktop.
 - A Spotify-backed track does not call the YouTube resolver or prefetch path.
 - Missing Spotify, unavailable GSMTC, unsupported track IDs and timeouts result in explicit errors rather than silent fallback to YouTube.
-- Main branch remains untouched while this work is developed on Spotify-+-Shade-tube-+-no-ads.
+- `main` remains untouched; development and CI validation run on `work/official-spotify-installer-hardening` against `Spotify-+-Shade-tube-+-no-ads`.
 
 ### Official Spotify Desktop setup
 
