@@ -1,0 +1,53 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "external/**"
+      - "assets/**"
+      - "tests/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "build.bat"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "external/**"
+      - "assets/**"
+      - "tests/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "build.bat"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Windows x64 (Release)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ShadeTube and developer tests
+        shell: cmd
+        run: build.bat Release
+
+      - name: Upload executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadetube-windows-x64
+          path: |
+            build/Release/bin/ShadeTube.exe
+            build/Release/bin/ShadeTubeSetup.exe
+          if-no-files-found: error
+          retention-days: 7
