@@ -45,6 +45,7 @@
 #include "app/ThemeStudio.h"
 #include "app/Together.h"
 #include "catalog/TrackKind.h"
+#include "musicbrainz/MusicBrainz.h"
 #include "core/CrashHandler.h"
 #include "core/Http.h"
 #include "core/I18n.h"
@@ -548,6 +549,11 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     // open-catalog fallback, so the app is fully usable logged out too.
     session_ = std::make_unique<spotify::Session>();
     c.session = session_.get();
+#ifdef _WIN32
+    player_->spotifyUriResolver = [](const catalog::Track& track, const YoutubeExplode::CancellationToken& ct) {
+        return mb::spotifyTrackUriFromRecordingMbid(track.id, ct);
+    };
+#endif
     // The saved accounts first (a single-account profile migrates here): every feature reads its per-account files from
     // the active account's folder (app/Accounts).
     session_->loadAccounts(accounts::perAccountFiles());
