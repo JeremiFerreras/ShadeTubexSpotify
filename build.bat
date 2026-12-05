@@ -13,8 +13,13 @@ if "%VSDIR%"=="" (echo Visual Studio with C++ tools not found & exit /b 1)
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 
 cd /d "%~dp0"
+rem Optional extra CMake cache arguments (used by Windows CI to build the sparse-identity variant):
+rem   set CMAKE_EXTRA_ARGS=-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity ...
 if not exist "%BUILDDIR%\build.ninja" (
-    cmake -S . -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CONFIG% || exit /b 1
+    cmake -S . -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CONFIG% %CMAKE_EXTRA_ARGS% || exit /b 1
+) else if not "%CMAKE_EXTRA_ARGS%"=="" (
+    rem Reconfigure inside vcvars64 so Windows SDK libraries such as windowsapp.lib remain on LIB.
+    cmake -S . -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CONFIG% %CMAKE_EXTRA_ARGS% || exit /b 1
 )
 if "%TARGET%"=="" (
     cmake --build "%BUILDDIR%" || exit /b 1
