@@ -17,7 +17,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <format>
+#include <iterator>
 #include <fstream>
 #include <vector>
 
@@ -293,6 +295,7 @@ Existing detect() {
         e.dir = reg.installLocation;
     }
     e.exe = e.dir / L"ShadeTube.exe";
+    e.spotifyInstalled = !spotifyExecutable().empty();
     std::error_code ec;
     if (e.installed) {
         e.exeMissing = !fs::is_regular_file(e.exe, ec);
@@ -364,6 +367,19 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         report(Step::Verify, 0.08f);
 
         const Existing before = detect();
+        const bool sandbox = setupSandboxActive();
+        if (!before.spotifyInstalled && sandbox) {
+            // setup_test deliberately keeps every operation inside its sandbox; it must never install external apps.
+            ST_LOG_INFO("setup", "Spotify installation skipped inside the setup test sandbox");
+            r.steps.push_back(L"spotify-skipped-sandbox");
+        } else if (!before.spotifyInstalled) {
+            if (!plan.allowInteractiveSpotifyInstaller)
+                throw std::runtime_error("Spotify Desktop is missing. Install it from spotify.com before using ShadeTubeSetup.exe /S.");
+            report(Step::Spotify, 0.10f);
+            installSpotifyDesktop(staging);
+            r.steps.push_back(L"spotify-installed");
+            report(Step::Spotify, 0.13f);
+        }
         // Every running ShadeTube quits first (each saves its settings, library and queue on the way out): the files
         // are replaced, and the settings it would write at its exit are shared by every copy.
         if (!before.running.empty()) {
