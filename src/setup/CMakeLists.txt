@@ -8,7 +8,7 @@ add_library(st_setup_core STATIC
     SetupArgs.cpp SetupArgs.h
     SetupEngine.cpp SetupEngine.h
 )
-target_link_libraries(st_setup_core PUBLIC st_install PRIVATE cabinet bcrypt)
+target_link_libraries(st_setup_core PUBLIC st_install PRIVATE cabinet bcrypt crypt32 wintrust)
 
 add_executable(setup_pack Pack.cpp)
 target_link_libraries(setup_pack PRIVATE st_setup_core version)
