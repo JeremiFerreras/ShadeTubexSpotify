@@ -1,6 +1,45 @@
 cmake_minimum_required(VERSION 3.25)
 project(ShadeTube VERSION 0.15.0 LANGUAGES CXX C)   # C: the vendored Xiph decoders
 
+# Fast Windows CI links can use LLVM's MSVC-compatible linker without changing the compiler or ABI.
+# Keep this opt-in: ordinary developer and distribution builds retain Microsoft's link.exe by default.
+option(ST_ENABLE_LTO "Enable MSVC whole-program optimization (/GL + /LTCG) in Release builds" ON)
+option(ST_USE_LLD "Use LLVM lld-link for Windows executable links (requires CMake 3.29+)" OFF)
+if(WIN32 AND ST_USE_LLD)
+    if(NOT MSVC)
+        message(FATAL_ERROR "ST_USE_LLD currently requires the MSVC compiler ABI.")
+    endif()
+    if(CMAKE_VERSION VERSION_LESS 3.29)
+        message(FATAL_ERROR "ST_USE_LLD requires CMake 3.29 or newer; found ${CMAKE_VERSION}.")
+    endif()
+    if(ST_ENABLE_LTO)
+        message(FATAL_ERROR "lld-link cannot consume MSVC /GL objects. Configure ST_ENABLE_LTO=OFF for the fast-link profile.")
+    endif()
+
+    find_program(ST_LLD_LINKER
+        NAMES lld-link.exe lld-link
+        HINTS
+            "$ENV{ProgramFiles}/LLVM/bin"
+            "$ENV{ProgramFiles}/Microsoft Visual Studio/2022/Enterprise/VC/Tools/Llvm/bin"
+            "$ENV{ProgramFiles}/Microsoft Visual Studio/2022/Professional/VC/Tools/Llvm/bin"
+            "$ENV{ProgramFiles}/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/bin"
+        REQUIRED
+    )
+    # With the MSVC frontend, CMake invokes the linker tool directly (not through cl.exe).
+    set(CMAKE_C_USING_LINKER_LLD "${ST_LLD_LINKER}" CACHE FILEPATH "LLVM COFF linker used by CMake" FORCE)
+    set(CMAKE_CXX_USING_LINKER_LLD "${ST_LLD_LINKER}" CACHE FILEPATH "LLVM COFF linker used by CMake" FORCE)
+    set(CMAKE_C_USING_LINKER_MODE TOOL)
+    set(CMAKE_CXX_USING_LINKER_MODE TOOL)
+    set(CMAKE_LINKER_TYPE LLD CACHE STRING "Use LLVM lld-link for Windows executables" FORCE)
+    message(STATUS "ShadeTube fast-link profile: ${ST_LLD_LINKER} (MSVC /GL + /LTCG disabled)")
+endif()
+
+# sccache needs embedded MSVC debug information instead of a shared compiler PDB for Debug configurations.
+# This does not add debug information to Release builds.
+if(MSVC)
+    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -55,7 +94,6 @@ add_subdirectory(external/libvorbis EXCLUDE_FROM_ALL)
 
 # ---- Common compile settings for our own targets ----------------------------------------------
 add_library(st_options INTERFACE)
-option(ST_ENABLE_LTO "Enable MSVC whole-program optimization (/GL + /LTCG) in Release builds" ON)
 target_include_directories(st_options INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/external/YoutubeExplode/third_party)   # nlohmann/json
@@ -101,6 +139,14 @@ endif()
 
 # Embedding assets/ into an executable (Linux: st_embed_assets(); Windows: the .rc files of src/app and the tests).
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Assets.cmake)
+
+if(WIN32 AND ST_USE_LLD)
+    # A tiny explicit target lets the build script validate the LLD toolchain before compiling hundreds of files.
+    set(_st_lld_smoke_source "${CMAKE_CURRENT_BINARY_DIR}/lld_link_smoke.cpp")
+    file(WRITE "${_st_lld_smoke_source}" "int main() { return 0; }\n")
+    add_executable(st_lld_link_smoke EXCLUDE_FROM_ALL "${_st_lld_smoke_source}")
+    target_link_options(st_lld_link_smoke PRIVATE /OPT:REF /OPT:ICF)
+endif()
 
 if(WIN32)
     # WebView2 (Spotify sp_dc login window). Downloads the SDK at configure time and links the STATIC loader so
