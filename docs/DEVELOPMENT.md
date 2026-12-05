@@ -36,6 +36,9 @@ build.bat Debug st_audio                :: build one target
 build.bat Debug ShadeTube build\other   :: use a separate build folder
 ```
 
+Optional CMake cache arguments can be passed through `CMAKE_EXTRA_ARGS`; when set, `build.bat` reconfigures inside the Visual Studio x64 developer environment before building. For example, the Windows CI enables the experimental sparse package identity this way (the package publisher must match the signing certificate exactly): `CMAKE_EXTRA_ARGS="-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"`.
+
+
 `build.bat` finds Visual Studio with `vswhere` and enters the x64 developer environment itself (works from cmd or
 PowerShell). It configures only when `build.ninja` is missing: after adding a `tests/<module>` folder (globbed at
 configure time) re-run `cmake -S . -B build\Debug` or delete the build folder. Test programs are built by default
