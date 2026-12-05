@@ -483,7 +483,7 @@ public:
         default:
             label_ = tr(L"Hoş geldin");
             hero_.set(tr(L"Müziğin,\nbir tık uzağında."));
-            sub_ = tr(L"Spotify Desktop plays the audio. If it is missing, this setup downloads and runs Spotify's official installer. Sign in to Spotify in each app separately.");
+            sub_ = tr(L"Ses, Spotify Desktop uygulamasından çalınır. Kurulu değilse bu kurulum Spotify'ın resmi yükleyicisini indirip açar. İki uygulamada ayrı ayrı oturum açılır.");
             break;
         }
         subText_ = gfx::Text(sub_, type::bodyL.withSize(14), wrapOpts(3));
@@ -746,7 +746,7 @@ public:
                    now ? col.fgPrimary : done ? col.fgSecondary : col.fgTertiary, gfx::TextAlign::Leading, gfx::VAlign::Center);
             y += 36;
         }
-        c.text(tr(L"Birkaç saniye sürer. Pencereyi kapatma."), type::caption, {kColX, kFooterY + 12, kColW, 16}, col.fgTertiary);
+        c.text(tr(L"İşlem tamamlanana kadar pencereyi kapatma."), type::caption, {kColX, kFooterY + 12, kColW, 16}, col.fgTertiary);
     }
 
 private:
