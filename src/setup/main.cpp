@@ -33,7 +33,8 @@ void usage(const std::wstring& problem) {
                L"/NOSTARTMENU  Başlat menüsü kısayolu olmasın\n"
                L"/AUTOSTART  Windows ile başlat\n"
                L"/LAUNCH  bitince ShadeTube'u aç\n"
-               L"/UNINSTALL  kurulu kopyayı kaldır (/REMOVEDATA: ayarlar ve veriler de)\n\n"
+               L"/UNINSTALL  kurulu kopyayı kaldır (/REMOVEDATA: ayarlar ve veriler de)\n"
+               L"/S: Spotify Desktop önceden kurulu olmalı; sessiz mod dış kurulum penceresi açmaz.\n\n"
                L"Çıkış kodları: 0 tamam, 1 hata, 87 geçersiz seçenek, 1602 iptal, 1618 başka bir kurulum çalışıyor.");
     MessageBoxW(nullptr, text.c_str(), tr(L"ShadeTube kurulumu"), MB_OK | (problem.empty() ? MB_ICONINFORMATION : MB_ICONWARNING));
 }
@@ -56,6 +57,7 @@ int silent(const Args& args, std::string_view payloadData, const payload::Info& 
         plan.removeData = args.removeData;
     } else {
         plan.action = actionFor(e, info.version);
+        plan.allowInteractiveSpotifyInstaller = false;  // /S must not open a third-party installer UI
         plan.dir = !args.dir.empty() ? std::filesystem::absolute(std::filesystem::path(args.dir)) : e.installed ? e.dir : defaultFolder();
         plan.startMenu = !args.noStartMenu && (!e.installed || e.startMenu || e.exeMissing);
         plan.desktop = args.desktop || (e.installed && e.desktop);
