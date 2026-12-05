@@ -482,13 +482,13 @@ std::string spotifyTrackUriFromRecordingMbid(const std::string& recordingMbid, c
         }
     }
 
-    const json request = json::array({json{{"recording_mbid", recordingMbid}}});
-    const json response = lbPost(std::string(kLbLabs) + "spotify-id-from-mbid/json", request, ct);
-    const auto ids = detail::parseSpotifyTrackIds(response);
+    // Use MusicBrainz's own curated recording -> Spotify URL relationship, not a fuzzy title/artist guess.
+    const json recording = mbGet(std::format("recording/{}?inc=url-rels", recordingMbid), net::ttl::lookup, ct);
+    const auto ids = detail::parseSpotifyTrackIdsFromRecording(recording);
     if (ids.size() != 1) {
         if (ids.size() > 1)
-            ST_LOG_WARN("mb", "Spotify MBID resolver returned {} candidates for {}; refusing ambiguous result", ids.size(),
-                        recordingMbid);
+            ST_LOG_WARN("mb", "MusicBrainz recording {} has {} Spotify track links; refusing ambiguous result",
+                        recordingMbid, ids.size());
         return {};
     }
     return "spotify:track:" + ids.front();
