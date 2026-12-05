@@ -625,6 +625,12 @@ void Player::togglePause() {
 
 void Player::play() {
     if (!current() || filtered(Command::Play)) return;
+    // A Spotify mapping may still be resolving on a worker. Preserve the user's play intent without
+    // restarting the lookup or sending a transport command for a session that has not been opened yet.
+    if (remote_ && !remote_->requiresStream() && status_ == Status::Resolving) {
+        spotifyResolvePaused_ = false;
+        return;
+    }
     // Nothing loaded in the engine (restored session, error, end of queue): resolve and start.
     if (status_ == Status::Error || status_ == Status::Idle || currentTag_ == 0 || outTag() != currentTag_) {
         loadCurrent(std::max<int64_t>(0, positionMs()), true);
@@ -636,6 +642,11 @@ void Player::play() {
 
 void Player::pause() {
     if (filtered(Command::Pause)) return;
+    // Queue the pause as intent while the MBID lookup is in flight; an early transport command has no request to target.
+    if (remote_ && !remote_->requiresStream() && status_ == Status::Resolving) {
+        spotifyResolvePaused_ = true;
+        return;
+    }
     if (remote_) remote_->pause();
     else engine_->pause();
 }
@@ -958,6 +969,7 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool b
     // Spotify Desktop is the audio backend on Windows. Spotify-backed rows are sent by URI;
     // they must never enter local-file / podcast / YouTube stream resolution.
     if (remote_ && !remote_->requiresStream()) {
+        spotifyResolvePaused_ = false;
         live_ = false;
         direct_ = false;
         currentLocal_ = false;
@@ -987,11 +999,13 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool b
             }
             Track playable = track;
             playable.spotifyUri = uri;
+            const bool shouldAutoplay = autoplay && !spotifyResolvePaused_;
+            spotifyResolvePaused_ = false;
             status_ = Status::Buffering;
             audio::StreamSource source;
             source.durationMsHint = playable.durationMs;
             source.tag = tag;
-            outOpen(source, playable, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, autoplay);
+            outOpen(source, playable, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, shouldAutoplay);
             notify();
         };
 
