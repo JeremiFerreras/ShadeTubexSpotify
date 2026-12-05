@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Windows x64 (Release)
+    name: Build Windows x64 (Release, fast link)
     runs-on: windows-2022
     timeout-minutes: 150
     steps:
@@ -49,6 +49,7 @@ jobs:
             -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON
             -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity
             -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
+            -DST_ENABLE_LTO=OFF
         run: |
           cmd /c 'build.bat Release setup_test'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
