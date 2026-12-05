@@ -6,6 +6,23 @@ ShadeTube is the only music interface the user should need. The official Spotify
 
 The installer must not redistribute modified Spotify binaries. When Spotify is absent, the ShadeTube setup will obtain the official installer from Spotify, verify the downloaded installer (including its publisher signature), request the required install consent, and install it as a separate application.
 
+## Windows API packaging prerequisite
+
+The first GSMTC bridge is a prototype, not yet validated in the current installer model.
+
+Microsoft lists the `globalMediaControl` app capability as required for the `Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager` APIs. ShadeTube currently installs as an unpackaged Win32 application with a traditional EXE manifest, so access must not be assumed to work merely because the API exists on Windows 10.
+
+The preferred path to investigate is a **sparse MSIX / package identity with external location**:
+- Keep the existing `ShadeTubeSetup.exe` and its current installation directory.
+- Ship a small, signed identity package that grants package identity to the installed Win32 executable.
+- Declare the required global media control capability in the package manifest, alongside the Win32 full-trust configuration required by the sparse-package model.
+- Register the identity package against the actual ShadeTube installation directory during install/update; unregister it during uninstall.
+- Verify that the identity-package publisher matches the signing certificate and that update/uninstall/repair preserve a consistent package identity.
+
+Microsoft documents package identity with external location starting on Windows 10, version 2004 (build 19041). The GSMTC API itself dates to Windows 10, version 1809, but that does **not** remove the package-capability requirement. Windows 10 builds earlier than 19041 need a separately validated fallback; do not claim GSMTC support on them.
+
+No signing certificate or publisher identity has been selected for the product yet. Do not create a production-signed package or embed a private signing key in the repository. A local self-signed certificate is only suitable for controlled developer testing.
+
 ## Authentication
 
 Two authentications are intentionally retained:
