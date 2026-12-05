@@ -5,7 +5,8 @@ param(
     [string]$AppDirectory = "build/Release/bin",
     [string]$PackageName = "ShadeTube.Identity",
     [string]$Publisher = "CN=ShadeTube Developer Testing",
-    [string]$PackageVersion = "0.15.0.0"
+    [string]$PackageVersion = "0.15.0.0",
+    [switch]$PackageOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -128,13 +129,16 @@ $manifest = @"
 "@
 [System.IO.File]::WriteAllText($manifestPath, $manifest, [System.Text.UTF8Encoding]::new($false))
 
-$cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
-    $_.Subject -eq $Publisher -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30)
-} | Sort-Object NotAfter -Descending | Select-Object -First 1
+$cert = $null
+if (Test-Path $thumbprintPath) {
+    $savedThumbprint = (Get-Content $thumbprintPath -Raw).Trim()
+    $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
+        $_.Thumbprint -eq $savedThumbprint -and $_.Subject -eq $Publisher -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30)
+    } | Select-Object -First 1
+}
 if (-not $cert) {
     $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(2) -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
 }
-
 Set-Content -Path $thumbprintPath -Value $cert.Thumbprint -NoNewline
 $trusted = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint
 if (-not $trusted) {
@@ -165,10 +169,16 @@ try {
     New-Item -ItemType Directory -Force -Path $externalAssets | Out-Null
     Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalAssets -Force
 
-    # A developer reinstall may reuse the same package version; unregister the previous test identity first.
-    Get-AppxPackage -Name $PackageName | Remove-AppxPackage
-    Add-AppxPackage -Path $msixPath -ExternalLocation $appDir
-    Write-Host "Developer package identity registered for: $appDir"
+    if ($PackageOnly) {
+        Write-Host "Sparse identity package built and signed: $msixPath"
+        Write-Host "Registration was skipped because -PackageOnly was specified."
+    }
+    else {
+        # A developer reinstall may reuse the same package version; unregister the previous test identity first.
+        Get-AppxPackage -Name $PackageName | Remove-AppxPackage
+        Add-AppxPackage -Path $msixPath -ExternalLocation $appDir
+        Write-Host "Developer package identity registered for: $appDir"
+    }
     Write-Host "This self-signed identity is for local testing only; it is not suitable for distribution."
 }
 finally {
