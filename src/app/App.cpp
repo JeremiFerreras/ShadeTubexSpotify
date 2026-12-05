@@ -550,8 +550,10 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     session_ = std::make_unique<spotify::Session>();
     c.session = session_.get();
 #ifdef _WIN32
-    player_->spotifyUriResolver = [](const catalog::Track& track, const YoutubeExplode::CancellationToken& ct) {
-        return mb::spotifyTrackUriFromRecordingMbid(track.id, ct);
+    player_->spotifyUriResolver = [this](const catalog::Track& track, const YoutubeExplode::CancellationToken& ct) {
+        if (const std::string uri = mb::spotifyTrackUriFromRecordingMbid(track.id, ct); !uri.empty()) return uri;
+        // Only pinned YouTube Music songs can enter this metadata resolver; other source IDs fail closed.
+        return session_ ? session_->api().resolveYtmTrack(track, ct) : std::string();
     };
 #endif
     // The saved accounts first (a single-account profile migrates here): every feature reads its per-account files from
