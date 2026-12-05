@@ -470,6 +470,31 @@ std::string spotifyArtistOf(const std::string& artistId, const CT& ct) {
     return detail::spotifyArtistId(mbGet(artistLookupPath(artistId), net::ttl::lookup, ct));
 }
 
+std::string spotifyTrackUriFromRecordingMbid(const std::string& recordingMbid, const CT& ct) {
+    // Recording MBIDs are UUIDs. Reject malformed / arbitrary provider IDs before sending a request.
+    if (recordingMbid.size() != 36) return {};
+    for (size_t i = 0; i < recordingMbid.size(); ++i) {
+        const char c = recordingMbid[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (c != '-') return {};
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return {};
+        }
+    }
+
+    const json request = json::array({json{{"recording_mbid", recordingMbid}}});
+    const json response = lbPost(std::string(kLbLabs) + "spotify-id-from-mbid/json", request, ct);
+    const auto ids = detail::parseSpotifyTrackIds(response);
+    if (ids.size() != 1) {
+        if (ids.size() > 1)
+            ST_LOG_WARN("mb", "Spotify MBID resolver returned {} candidates for {}; refusing ambiguous result", ids.size(),
+                        recordingMbid);
+        return {};
+    }
+    return "spotify:track:" + ids.front();
+}
+
+
 std::vector<Album> upcomingReleaseGroups(const std::vector<std::string>& artistIds, const std::string& tomorrow,
                                          const CT& ct) {
     std::vector<Album> out;
