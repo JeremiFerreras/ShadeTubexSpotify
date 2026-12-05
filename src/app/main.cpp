@@ -80,7 +80,8 @@ static int checkSparseMediaControlIdentity() {
         winrt::uninit_apartment();
         return 0;
     } catch (const winrt::hresult_error& e) {
-        const std::wstring message = L"ShadeTube identity/GSMTC check failed: " + e.message();
+        std::wstring message = L"ShadeTube identity/GSMTC check failed: ";
+        message += e.message().c_str();
         OutputDebugStringW(message.c_str());
         if (apartment) winrt::uninit_apartment();
         return e.code() == E_ACCESSDENIED ? 13 : 14;
