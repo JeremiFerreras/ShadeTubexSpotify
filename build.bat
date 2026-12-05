@@ -51,7 +51,6 @@ if not errorlevel 1 (
     )
     cmake --build "%BUILDDIR%" --target st_lld_link_smoke --verbose || exit /b 1
 )
-)
 
 if "%TARGET%"=="" (
     cmake --build "%BUILDDIR%" || exit /b 1
