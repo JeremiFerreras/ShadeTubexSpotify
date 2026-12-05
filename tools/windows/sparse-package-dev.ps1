@@ -113,7 +113,7 @@ Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalAssets -Force
 
 $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
-<Package IgnorableNamespaces="uap uap7 uap10"
+<Package IgnorableNamespaces="uap uap7 uap10 rescap"
  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:uap7="http://schemas.microsoft.com/appx/manifest/uap/windows10/7"
