@@ -21,11 +21,75 @@
 #include "ui/Window.h"
 
 #include <windows.h>
+#include <appmodel.h>
 #include <shellapi.h>
+
+#include <winrt/base.h>
+#include <winrt/Windows.Media.Control.h>
 
 #include <algorithm>
 #include <memory>
 #include <thread>
+
+static bool hasSwitch(const wchar_t* wanted) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) return false;
+    bool found = false;
+    for (int i = 1; i < argc; ++i) {
+        if (CompareStringOrdinal(argv[i], -1, wanted, -1, TRUE) == CSTR_EQUAL) {
+            found = true;
+            break;
+        }
+    }
+    LocalFree(argv);
+    return found;
+}
+
+// CI / diagnostics: prove that Windows assigned the sparse package identity and granted
+// the globalMediaControl capability to this exact ShadeTube.exe process.
+static int checkSparseMediaControlIdentity() {
+    UINT32 length = 0;
+    LONG status = GetCurrentPackageFullName(&length, nullptr);
+    if (status != ERROR_INSUFFICIENT_BUFFER || length < 2) {
+        OutputDebugStringW(L"ShadeTube identity check: process has no package identity.\n");
+        return 10;
+    }
+
+    std::wstring packageName(length, L'\0');
+    status = GetCurrentPackageFullName(&length, packageName.data());
+    if (status != ERROR_SUCCESS) {
+        OutputDebugStringW(L"ShadeTube identity check: GetCurrentPackageFullName failed.\n");
+        return 11;
+    }
+
+    bool apartment = false;
+    try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        apartment = true;
+        auto manager = winrt::Windows::Media::Control::
+            GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+        if (!manager) {
+            OutputDebugStringW(L"ShadeTube identity check: media session manager was null.\n");
+            winrt::uninit_apartment();
+            return 12;
+        }
+        // Enumerating is part of the capability check; no Spotify session needs to be playing on the CI runner.
+        const auto sessions = manager.GetSessions();
+        (void)sessions.Size();
+        winrt::uninit_apartment();
+        return 0;
+    } catch (const winrt::hresult_error& e) {
+        const std::wstring message = L"ShadeTube identity/GSMTC check failed: " + e.message();
+        OutputDebugStringW(message.c_str());
+        if (apartment) winrt::uninit_apartment();
+        return e.code() == E_ACCESSDENIED ? 13 : 14;
+    } catch (...) {
+        OutputDebugStringW(L"ShadeTube identity/GSMTC check failed with an unknown exception.\n");
+        if (apartment) winrt::uninit_apartment();
+        return 15;
+    }
+}
 
 static std::optional<st::ThemeMode> themeArg(const std::wstring& v) {
     if (v == L"light") return st::ThemeMode::Light;
@@ -73,6 +137,7 @@ static st::app::LaunchOptions parseArgs() {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    if (hasSwitch(L"--identity-check")) return checkSparseMediaControlIdentity();
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
     // The app's AppUserModelID, before any window exists: taskbar grouping, jump list, media session attribution.
