@@ -79,8 +79,10 @@ if (-not $sdk) { throw "Windows SDK MakeAppx.exe and SignTool.exe were not found
 
 $outDir = Join-Path $repoRoot "build/identity-dev"
 $packageRoot = Join-Path $outDir "package"
-$assetsDir = Join-Path $packageRoot "Assets"
-New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+$assetsDir = Join-Path $outDir "assets"
+if (Test-Path $packageRoot) { Remove-Item $packageRoot -Recurse -Force }
+if (Test-Path $assetsDir) { Remove-Item $assetsDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $packageRoot, $assetsDir | Out-Null
 $manifestPath = Join-Path $packageRoot "AppxManifest.xml"
 $msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
 $thumbprintPath = Join-Path $outDir "certificate-thumbprint.txt"
