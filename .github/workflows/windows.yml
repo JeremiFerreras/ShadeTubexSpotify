@@ -46,6 +46,17 @@ jobs:
           $env:CMAKE_EXTRA_ARGS = "-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"
           cmd /c "build.bat Release setup_test"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # The cross-catalog foundation and persistence tests are offline and require no account credentials.
+          cmake --build build/Release --target library_test spotify_test mb_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "build/Release/tests/library/library_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Library / catalog-identity serialization tests failed (exit $LASTEXITCODE)." }
+          & "build/Release/tests/spotify/spotify_test.exe" offline
+          if ($LASTEXITCODE -ne 0) { throw "Spotify catalog fixture tests failed (exit $LASTEXITCODE)." }
+          & "build/Release/tests/musicbrainz/mb_test.exe" --offline
+          if ($LASTEXITCODE -ne 0) { throw "MusicBrainz / ISRC fixture tests failed (exit $LASTEXITCODE)." }
+
           $appDirectory = (Resolve-Path "build/Release/bin").Path
           $identityDirectory = (Resolve-Path "build/Release/src/setup/identity").Path
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Identity.msix") $appDirectory -Force
@@ -57,8 +68,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
             & "build/Release/bin/ShadeTube.exe" --identity-check
             if ($LASTEXITCODE -ne 0) { throw "ShadeTube did not receive package identity/globalMediaControl (exit $LASTEXITCODE)." }
-            & "build/Release/tests/setup/setup_test.exe" engine silent
-            if ($LASTEXITCODE -ne 0) { throw "ShadeTube setup sandbox tests failed (exit $LASTEXITCODE)." }
+            # Default mode runs payload, argument, engine, and silent-setup tests in isolated sandboxes.
+            & "build/Release/tests/setup/setup_test.exe"
+            if ($LASTEXITCODE -ne 0) { throw "ShadeTube full setup sandbox tests failed (exit $LASTEXITCODE)." }
           }
           finally {
             # Always attempt cleanup, including a Register failure after Windows partially deployed the package.
