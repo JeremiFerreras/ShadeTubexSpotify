@@ -483,7 +483,7 @@ public:
         default:
             label_ = tr(L"Hoş geldin");
             hero_.set(tr(L"Müziğin,\nbir tık uzağında."));
-            sub_ = tr(L"Reklamsız, hafif, yerel bir müzik çalar. Spotify kitaplığın burada, sesler YouTube'dan akar.");
+            sub_ = tr(L"Spotify Desktop plays the audio. If it is missing, this setup downloads and runs Spotify's official installer. Sign in to Spotify in each app separately.");
             break;
         }
         subText_ = gfx::Text(sub_, type::bodyL.withSize(14), wrapOpts(3));
@@ -682,6 +682,8 @@ public:
             steps_.push_back({tr(L"Dosyalar, kısayollar ve kayıt siliniyor"), Step::Remove});
         } else {
             steps_.push_back({tr(L"Paket doğrulanıyor"), Step::Verify});
+            if (!m.existing.spotifyInstalled)
+                steps_.push_back({tr(L"Spotify Desktop indiriliyor ve kuruluyor"), Step::Spotify});
             if (m.jobHadRunning) steps_.push_back({tr(L"Açık ShadeTube kapatılıyor"), Step::Close});
             steps_.push_back({tr(L"Dosyalar açılıyor ve yerleştiriliyor"), Step::Unpack});
             steps_.push_back({tr(L"Kısayollar ve Windows kaydı"), Step::Register});
@@ -755,13 +757,20 @@ private:
     int currentIndex() const {
         const Step s = ui_.step();
         if (s == Step::Done) return static_cast<int>(steps_.size());
-        auto rank = [](Step x) {
+        auto rank = [this](Step x) {
+            if (ui_.m.job == Action::Uninstall) {
+                switch (x) {
+                case Step::Close: return 0;
+                case Step::Remove: return 1;
+                default: return 9;
+                }
+            }
             switch (x) {
             case Step::Verify: return 0;
-            case Step::Close: return 1;
-            case Step::Unpack: case Step::Copy: return 2;
-            case Step::Register: return 3;
-            case Step::Remove: return 2;
+            case Step::Spotify: return 1;
+            case Step::Close: return 2;
+            case Step::Unpack: case Step::Copy: return 3;
+            case Step::Register: return 4;
             default: return 9;
             }
         };
