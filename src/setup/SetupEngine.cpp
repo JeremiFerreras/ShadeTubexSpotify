@@ -4,14 +4,22 @@
 #include "app/Autostart.h"
 #include "app/Updater.h"
 #include "core/I18n.h"
+#include "core/Http.h"
 #include "core/Log.h"
 #include "core/Utf.h"
 #include "setup/Payload.h"
 
 #include <windows.h>
+#include <shlobj.h>
+#include <softpub.h>
+#include <wincrypt.h>
+#include <wintrust.h>
 
 #include <algorithm>
+#include <cctype>
 #include <format>
+#include <fstream>
+#include <vector>
 
 namespace st::setup {
 
@@ -64,6 +72,185 @@ void removeOldFolder(const fs::path& dir) {
     if (fs::is_empty(dir, ec)) fs::remove(dir, ec);
     else if (!later.empty()) installer::deleteAfterExit(later);
     ST_LOG_INFO("setup", "previous install folder {} cleared", toUtf8(dir.wstring()));
+}
+
+
+fs::path spotifyExecutable() {
+    const std::vector<fs::path> candidates = {
+        knownFolder(FOLDERID_RoamingAppData) / L"Spotify" / L"Spotify.exe",
+        knownFolder(FOLDERID_LocalAppData) / L"Spotify" / L"Spotify.exe",
+        knownFolder(FOLDERID_LocalAppData) / L"Programs" / L"Spotify" / L"Spotify.exe",
+        knownFolder(FOLDERID_ProgramFiles) / L"Spotify" / L"Spotify.exe",
+        knownFolder(FOLDERID_ProgramFilesX86) / L"Spotify" / L"Spotify.exe"
+    };
+    std::error_code ec;
+    for (const auto& path : candidates)
+        if (!path.empty() && fs::is_regular_file(path, ec)) return path;
+
+    // Some Spotify Desktop releases register their final path through App Paths instead of the
+    // default per-user folder. Read only the executable path; never run a value from the registry.
+    constexpr const wchar_t* appPaths[] = {
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Spotify.exe",
+        L"Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Spotify.exe"
+    };
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        for (const wchar_t* key : appPaths) {
+            DWORD bytes = 0;
+            if (RegGetValueW(hive, key, nullptr, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS ||
+                bytes < sizeof(wchar_t) || bytes > 32768 * sizeof(wchar_t))
+                continue;
+            std::wstring value(bytes / sizeof(wchar_t), L'\0');
+            if (RegGetValueW(hive, key, nullptr, RRF_RT_REG_SZ, nullptr, value.data(), &bytes) != ERROR_SUCCESS)
+                continue;
+            value.resize(wcsnlen(value.c_str(), value.size()));
+            if (value.size() >= 2 && value.front() == L'"' && value.back() == L'"')
+                value = value.substr(1, value.size() - 2);
+            const fs::path path(value);
+            if (fs::is_regular_file(path, ec)) return path;
+        }
+    }
+    return {};
+}
+
+bool setupSandboxActive() {
+    wchar_t value[8]{};
+    return GetEnvironmentVariableW(L"SHADETUBE_SETUP_SANDBOX", value, static_cast<DWORD>(std::size(value))) > 0;
+}
+
+std::wstring certificateName(PCCERT_CONTEXT cert, LPCSTR oid) {
+    const DWORD chars = CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, const_cast<LPSTR>(oid), nullptr, 0);
+    if (chars <= 1) return {};
+    std::wstring value(chars, L'\0');
+    const DWORD written = CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, const_cast<LPSTR>(oid), value.data(), chars);
+    if (written <= 1) return {};
+    value.resize(written - 1);
+    return value;
+}
+
+// Verify both the Authenticode trust chain and the leaf publisher. A valid signature from an
+// unrelated, trusted company is not sufficient for an installer fetched as Spotify Desktop.
+void verifySpotifyPublisher(const fs::path& file) {
+    WINTRUST_FILE_INFO fileInfo{};
+    fileInfo.cbStruct = sizeof(fileInfo);
+    fileInfo.pcwszFilePath = file.c_str();
+
+    WINTRUST_DATA trust{};
+    trust.cbStruct = sizeof(trust);
+    trust.dwUIChoice = WTD_UI_NONE;
+    trust.fdwRevocationChecks = WTD_REVOKE_NONE;
+    trust.dwUnionChoice = WTD_CHOICE_FILE;
+    trust.dwStateAction = WTD_STATEACTION_VERIFY;
+    trust.pFile = &fileInfo;
+    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+    trust.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &trust);
+    if (status != ERROR_SUCCESS)
+        throw std::runtime_error(std::format("Spotify installer Authenticode verification failed (0x{:08X})",
+                                             static_cast<unsigned long>(status)));
+
+    HCERTSTORE store = nullptr;
+    HCRYPTMSG message = nullptr;
+    PCCERT_CONTEXT signerCert = nullptr;
+    struct Cleanup {
+        HCERTSTORE& store;
+        HCRYPTMSG& message;
+        PCCERT_CONTEXT& cert;
+        ~Cleanup() {
+            if (cert) CertFreeCertificateContext(cert);
+            if (message) CryptMsgClose(message);
+            if (store) CertCloseStore(store, 0);
+        }
+    } cleanup{store, message, signerCert};
+
+    DWORD encoding = 0, contentType = 0, formatType = 0;
+    if (!CryptQueryObject(CERT_QUERY_OBJECT_FILE, file.c_str(), CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+                          CERT_QUERY_FORMAT_FLAG_BINARY, 0, &encoding, &contentType, &formatType, &store, &message, nullptr))
+        throw std::runtime_error("Spotify installer signature certificate could not be read");
+
+    DWORD signerBytes = 0;
+    if (!CryptMsgGetParam(message, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &signerBytes) || !signerBytes)
+        throw std::runtime_error("Spotify installer has no readable Authenticode signer");
+    std::vector<BYTE> signerData(signerBytes);
+    if (!CryptMsgGetParam(message, CMSG_SIGNER_INFO_PARAM, 0, signerData.data(), &signerBytes))
+        throw std::runtime_error("Spotify installer signer information is incomplete");
+
+    const auto* signer = reinterpret_cast<const CMSG_SIGNER_INFO*>(signerData.data());
+    CERT_INFO find{};
+    find.Issuer = signer->Issuer;
+    find.SerialNumber = signer->SerialNumber;
+    signerCert = CertFindCertificateInStore(store, encoding, 0, CERT_FIND_SUBJECT_CERT, &find, nullptr);
+    if (!signerCert) throw std::runtime_error("Spotify installer publisher certificate was not found");
+
+    const std::wstring organization = certificateName(signerCert, szOID_ORGANIZATION_NAME);
+    const std::wstring commonName = certificateName(signerCert, szOID_COMMON_NAME);
+    if (!iequals(organization, L"Spotify AB") && !iequals(commonName, L"Spotify AB"))
+        throw std::runtime_error("Downloaded installer is not signed by Spotify AB");
+}
+
+void installSpotifyDesktop(const fs::path& staging) {
+    constexpr std::string_view url = "https://download.scdn.co/SpotifySetup.exe";
+    http::Limits limits;
+    limits.maxBytes = 128u * 1024u * 1024u;
+    limits.timeout = std::chrono::minutes(5);
+    limits.allowUrl = [](const std::string& target) {
+        std::string lower = target;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return lower.starts_with("https://download.scdn.co/");
+    };
+
+    ST_LOG_INFO("setup", "Spotify Desktop is absent; downloading the official installer");
+    const http::HttpResponse response = http::getLimited(std::string(url), limits);
+    if (!response.isSuccessStatusCode())
+        throw std::runtime_error(std::format("Official Spotify download returned HTTP {}", response.statusCode));
+    if (response.body.size() < 64u * 1024u || response.body.size() > limits.maxBytes ||
+        response.body[0] != 'M' || response.body[1] != 'Z')
+        throw std::runtime_error("The official Spotify download is not a valid Windows installer");
+
+    const fs::path installerFile = staging / L"SpotifySetup.exe";
+    {
+        std::ofstream out(installerFile, std::ios::binary | std::ios::trunc);
+        if (!out || !out.write(response.body.data(), static_cast<std::streamsize>(response.body.size())))
+            throw std::runtime_error("Could not save the downloaded Spotify installer");
+    }
+    verifySpotifyPublisher(installerFile);
+
+    // No undocumented silent flags are passed. Spotify's own installer is shown to the user.
+    std::wstring commandLine = L"\"" + installerFile.wstring() + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(installerFile.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        staging.c_str(), &startup, &process)) {
+        const DWORD error = GetLastError();
+        throw std::runtime_error(std::format("Could not launch the verified Spotify installer (Windows {})", error));
+    }
+    CloseHandle(process.hThread);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(8);
+    fs::path installed;
+    std::string lastVerifyError;
+    while (std::chrono::steady_clock::now() < deadline) {
+        installed = spotifyExecutable();
+        if (!installed.empty()) {
+            try {
+                verifySpotifyPublisher(installed);
+                CloseHandle(process.hProcess);
+                ST_LOG_INFO("setup", "verified Spotify Desktop installation at {}", toUtf8(installed.wstring()));
+                return;
+            } catch (const std::exception& e) {
+                lastVerifyError = e.what();
+            }
+        }
+        if (WaitForSingleObject(process.hProcess, 250) == WAIT_FAILED) break;
+    }
+    DWORD exitCode = STILL_ACTIVE;
+    GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hProcess);
+    if (!lastVerifyError.empty())
+        throw std::runtime_error("Spotify appeared, but its installed executable could not be verified: " + lastVerifyError);
+    throw std::runtime_error(std::format("Spotify Desktop was not detected after running its official installer (exit {})", exitCode));
 }
 
 } // namespace
