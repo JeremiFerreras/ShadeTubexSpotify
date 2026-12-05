@@ -57,11 +57,12 @@ else()
     endif()
 endif()
 
-# Optional sparse MSIX identity. This keeps the existing EXE installer and install directory.
-# The default build stays unpackaged until a trusted publisher certificate is selected.
+# The Windows Spotify Desktop backend requires a sparse MSIX identity for GSMTC.
+# Default Windows builds generate a developer-signed identity for local testing; public releases
+# must replace it with a certificate issued for the publisher.
 set(ST_APP_MANIFEST "")
 if(WIN32)
-    option(ST_ENABLE_SPARSE_PACKAGE_IDENTITY "Embed the sparse-package identity metadata required by GSMTC" OFF)
+    option(ST_ENABLE_SPARSE_PACKAGE_IDENTITY "Embed the sparse-package identity metadata required by GSMTC" ON)
     if(NOT ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
         message(FATAL_ERROR
             "Windows Spotify Desktop playback requires the GSMTC sparse package identity. "
