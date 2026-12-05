@@ -397,6 +397,7 @@ private:
     int64_t pendingSeekMs_ = -1;
     bool allowWebm_ = false;
     bool currentLocal_ = false;         // the current item plays from a local file (no YouTube fallbacks)
+    bool spotifyResolvePaused_ = false; // pause/play intent while a MusicBrainz -> Spotify lookup is in flight
     AudioCache* cache_ = nullptr;
     std::string currentCacheKey_;       // the current item plays from the song cache (this entry)
     std::string dropCacheKey_;          // a cached file that failed: the next resolve removes it first
