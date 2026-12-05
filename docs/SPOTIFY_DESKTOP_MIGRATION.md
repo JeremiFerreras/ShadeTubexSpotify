@@ -19,7 +19,7 @@ The chosen technical path is a **sparse MSIX / package identity with external lo
 - Register the identity package against the actual ShadeTube installation directory during install/update; unregister it during uninstall.
 - Verify that the identity-package publisher matches the signing certificate and that update/uninstall/repair preserve a consistent package identity.
 
-**The branch now wires this lifecycle into the installer when the sparse-identity build option is enabled.** CMake embeds matching `msix` identity metadata in the EXE manifest, builds the sparse package, and includes the package, its public certificate, external logos and registration helper in the ShadeTube setup payload. The shared installer copies those files and registers the package against the selected install directory; uninstall removes the package and only certificates tracked as added by ShadeTube. `SetupEngine` rejects Windows builds earlier than 19041 before modifying the installation. On Windows, `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON` is now mandatory at CMake configuration time. This is deliberate: the Windows app selects Spotify Desktop as its audio output, so an unpackaged build could compile but would lack the GSMTC capability required to control that output. CMake now stops with an explicit configuration error rather than producing an apparently valid but unusable Windows build.
+**The branch now wires this lifecycle into the installer for Windows builds; the sparse-identity option is ON by default and CMake rejects OFF.** CMake embeds matching `msix` identity metadata in the EXE manifest, builds the sparse package, and includes the package, its public certificate, external logos and registration helper in the ShadeTube setup payload. The shared installer copies those files and registers the package against the selected install directory; uninstall removes the package and only certificates tracked as added by ShadeTube. `SetupEngine` rejects Windows builds earlier than 19041 before modifying the installation. On Windows, `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON` is now mandatory at CMake configuration time. This is deliberate: the Windows app selects Spotify Desktop as its audio output, so an unpackaged build could compile but would lack the GSMTC capability required to control that output. CMake now stops with an explicit configuration error rather than producing an apparently valid but unusable Windows build.
 
 The current generated package uses a self-signed developer certificate. It is suitable only for controlled developer/CI testing, not public distribution. Do not ship this CI identity as a production trust anchor; a release requires a real publisher identity and a trusted signing certificate whose subject matches the package publisher.
 
@@ -45,7 +45,7 @@ The script creates a local self-signed certificate and adds its public part to t
 powershell -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -Action Uninstall -AppDirectory "$env:LOCALAPPDATA\Programs\ShadeTube"
 ```
 
-The branch's `ShadeTubeSetup.exe` does register the sparse package when built with `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON`, and the shared uninstall path unregisters it. The current package is developer-signed; production distribution remains blocked on choosing the publisher identity and obtaining a trusted release-signing certificate.
+The branch's `ShadeTubeSetup.exe` registers the sparse package in the supported Windows configuration (`ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON`, the default), and the shared uninstall path unregisters it. The current package is developer-signed; production distribution remains blocked on choosing the publisher identity and obtaining a trusted release-signing certificate.
 
 Microsoft documents package identity with external location starting on Windows 10, version 2004 (build 19041). The GSMTC API itself dates to Windows 10, version 1809, but that does **not** remove the package-capability requirement. Windows 10 builds earlier than 19041 need a separately validated fallback; do not claim GSMTC support on them.
 
@@ -100,6 +100,31 @@ The planned resolver order is strict: (1) exact ISRC match where available, then
 No automatic mapper has been enabled yet. YouTube Music tracks still have only their pinned YouTube video identity; local files, podcasts, episodes, radio/live streams and unsupported catalog rows remain unsupported by Spotify Desktop. The resolver must use ShadeTube's own authenticated Spotify catalog session, and it must not call the YouTube audio resolver as a fallback.
 
 ## Implementation status
+
+### Five-phase delivery ledger
+
+The five phases below group the documented work order into reviewable delivery stages. A phase is not considered
+fully accepted merely because its code is present; Windows client behavior and release requirements are tracked
+separately from repository-level implementation.
+
+| Phase | Scope | Repository status | What is still required |
+|---|---|---|---|
+| 1. Spotify Desktop output and GSMTC | URI launch, session discovery, metadata confirmation, media controls, volume and sparse package identity | Implemented in the branch; identity/GSMTC smoke-check code is present | A real Windows 10/11 test with Spotify installed and signed in must verify session attachment and controls. CI enumeration alone does not prove playback. |
+| 2. Player routing and isolation | ShadeTube queue integration, Spotify-only routing, no YouTube audio fallback or prefetch, stale callback handling | Implemented for tracks that already contain a valid `spotify:track:` URI | Verify play/pause/next/previous/seek, end-of-track queue advancement and unsupported-track errors against a live client; add deterministic remote-output tests where practical. |
+| 3. Official Spotify installation and setup lifecycle | Official installer download and Spotify AB signature verification, first-run install, sparse identity registration/unregistration | Implementation and sandbox setup tests are present | The sandbox deliberately suppresses external Spotify installation. A real first-run install/repair/update/uninstall test and a successful identity-aware Windows CI run are still required. |
+| 4. Cross-catalog identity | Separate source id, Spotify playback URI and ISRC persistence; backward-compatible JSON reads | Foundation and offline fixture tests are implemented | The automatic MusicBrainz/YouTube Music-to-Spotify resolver is not implemented. Matching must reject ambiguous editions and must never fall back to YouTube audio. |
+| 5. Ad interruptions and release readiness | Requested adblockify evaluation, production package signing, final playback validation and DSP boundary | Not complete; adblockify is not installed or bundled, and the package uses a developer certificate | Validate the extension against the exact Spotify Desktop version before considering an opt-in integration; obtain a trusted release certificate; complete real-client playback and document unsupported external-audio DSP. |
+
+**Current acceptance boundary:** only Spotify catalog items with a valid `spotify:track:` URI can use the external output. This branch does not yet make MusicBrainz, YouTube Music, local files, podcasts, radio or live streams playable through an automatic Spotify resolver. It also does not establish an ad-free Spotify client.
+
+**adblockify compatibility note:** the upstream extension's own adblock source was last changed in a commit advertising Spotify 1.3.0 support
+([source commit](https://github.com/rxri/spicetify-extensions/commit/5da6cf1bb723f9efd0177f5fa4f4673b9e0c0936)).
+Spicetify CLI 2.46.7 separately lists Windows Spotify compatibility through 1.3.9
+([release notes](https://github.com/spicetify/cli/releases/tag/v2.46.7)); that broader CLI range is not proof that this
+particular extension works on every version in that range. The installed Spotify version must be checked before
+integration. The extension modifies Spotify's internal web client and remains optional/deferred; ShadeTube must not
+silently patch or redistribute it.
+
 
 This branch currently contains the Windows-only experimental Spotify output and the interactive official Spotify Desktop installer flow. The Player passes Spotify track URIs to Spotify Desktop and does not resolve or prefetch YouTube audio for that output. Only `spotify:track:` entries are playable through this backend; MusicBrainz, YouTube Music, local files, radio and podcast entries are not converted into Spotify tracks.
 

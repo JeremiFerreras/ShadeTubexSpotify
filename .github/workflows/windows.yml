@@ -37,66 +37,151 @@ jobs:
   build:
     name: Build Windows x64 (Release)
     runs-on: windows-2022
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build identity-aware ShadeTube, Setup and setup_test
+      - name: Build ShadeTube, Setup and setup_test
         shell: pwsh
+        timeout-minutes: 40
+        env:
+          CMAKE_EXTRA_ARGS: >-
+            -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON
+            -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity
+            -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
         run: |
-          $env:CMAKE_EXTRA_ARGS = "-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"
-          cmd /c "build.bat Release setup_test"
+          cmd /c 'build.bat Release setup_test'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # The cross-catalog foundation and persistence tests are offline and require no account credentials.
+      - name: Build offline catalog test targets
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
           cmake --build build/Release --target library_test spotify_test mb_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run offline catalog and persistence tests
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
           & "build/Release/tests/library/library_test.exe"
           if ($LASTEXITCODE -ne 0) { throw "Library / catalog-identity serialization tests failed (exit $LASTEXITCODE)." }
+
           & "build/Release/tests/spotify/spotify_test.exe" offline
           if ($LASTEXITCODE -ne 0) { throw "Spotify catalog fixture tests failed (exit $LASTEXITCODE)." }
+
           & "build/Release/tests/musicbrainz/mb_test.exe" --offline
           if ($LASTEXITCODE -ne 0) { throw "MusicBrainz / ISRC fixture tests failed (exit $LASTEXITCODE)." }
 
+      - name: Stage sparse identity package files
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
           $appDirectory = (Resolve-Path "build/Release/bin").Path
           $identityDirectory = (Resolve-Path "build/Release/src/setup/identity").Path
           $developerCertificatePath = Join-Path $identityDirectory "ShadeTube.Developer.cer"
           $developerCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($developerCertificatePath)
-          $developerThumbprint = $developerCertificate.Thumbprint
-          $developerCertificate.Dispose()
+          try { $developerThumbprint = $developerCertificate.Thumbprint }
+          finally { $developerCertificate.Dispose() }
+
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Identity.msix") $appDirectory -Force
           Copy-Item $developerCertificatePath $appDirectory -Force
           Copy-Item (Join-Path $identityDirectory "assets/*.png") $appDirectory -Force
+          Set-Content -Path (Join-Path $appDirectory "ShadeTube.Developer.thumbprint") -Value $developerThumbprint -NoNewline
+
+      - name: Register sparse package identity
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
           $identityScript = "tools/windows/register-sparse-package.ps1"
-          try {
-            powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Register -AppDirectory $appDirectory
-            if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
-            $identityCheck = Start-Process -FilePath (Join-Path $appDirectory "ShadeTube.exe") -ArgumentList "--identity-check" -WindowStyle Hidden -Wait -PassThru
-            if ($identityCheck.ExitCode -ne 0) { throw "ShadeTube did not receive package identity/globalMediaControl (exit $($identityCheck.ExitCode))." }
-            # Default mode runs payload, argument, engine, and silent-setup tests in isolated sandboxes.
-            & "build/Release/tests/setup/setup_test.exe"
-            if ($LASTEXITCODE -ne 0) { throw "ShadeTube full setup sandbox tests failed (exit $LASTEXITCODE)." }
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Register -AppDirectory "build/Release/bin"
+          if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
+
+      - name: Check package identity and GSMTC capability
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $app = (Resolve-Path "build/Release/bin/ShadeTube.exe").Path
+          $identityCheck = Start-Process -FilePath $app -ArgumentList "--identity-check" -WindowStyle Hidden -PassThru
+          if (-not $identityCheck.WaitForExit(30000)) {
+            try { $identityCheck.Kill() } catch {}
+            throw "ShadeTube identity/GSMTC check did not exit within 30 seconds."
           }
-          finally {
-            # Always attempt cleanup, including a Register failure after Windows partially deployed the package.
-            powershell -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Unregister -AppDirectory $appDirectory
-            if ($LASTEXITCODE -ne 0) { throw "Sparse identity cleanup failed (exit $LASTEXITCODE)." }
-            if (Get-AppxPackage -Name ShadeTubeIdentity) { throw "The sparse identity package remained registered after cleanup." }
-            if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") { throw "Sparse identity trust state remained after cleanup." }
-            $trustedStore = [System.Security.Cryptography.X509Certificates.X509Store]::new("TrustedPeople", [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser)
-            $trustedStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
-            try {
-              $trustedCertificates = $trustedStore.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, $developerThumbprint, $false)
-              try {
-                if ($trustedCertificates.Count -gt 0) { throw "The sparse identity developer certificate remained trusted after cleanup." }
-              }
-              finally {
-                foreach ($trustedCertificate in $trustedCertificates) { $trustedCertificate.Dispose() }
-              }
-            }
-            finally { $trustedStore.Close() }
+          if ($identityCheck.ExitCode -ne 0) {
+            throw "ShadeTube did not receive package identity/globalMediaControl (exit $($identityCheck.ExitCode))."
           }
 
-      - name: Upload test executables
+      - name: Run complete setup sandbox tests
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          & "build/Release/tests/setup/setup_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "ShadeTube full setup sandbox tests failed (exit $LASTEXITCODE)." }
+
+      - name: Remove sparse identity and developer certificates
+        if: always()
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $cleanupErrors = [System.Collections.Generic.List[string]]::new()
+          $identityScript = "tools/windows/register-sparse-package.ps1"
+          $appDirectory = "build/Release/bin"
+
+          if (Test-Path $identityScript) {
+            & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $identityScript -Action Unregister -AppDirectory $appDirectory
+            if ($LASTEXITCODE -ne 0) { $cleanupErrors.Add("Sparse identity unregister script failed with exit $LASTEXITCODE.") }
+          }
+
+          try {
+            $remainingPackages = @(Get-AppxPackage -Name "ShadeTubeIdentity")
+            foreach ($package in $remainingPackages) { Remove-AppxPackage -Package $package.PackageFullName }
+            if (@(Get-AppxPackage -Name "ShadeTubeIdentity").Count -gt 0) { $cleanupErrors.Add("The sparse identity package remains registered.") }
+          } catch { $cleanupErrors.Add("Could not verify/remove the sparse identity package: $($_.Exception.Message)") }
+
+          if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") {
+            try { Remove-Item -Path "HKCU:\Software\ShadeTube\SparseIdentity" -Recurse -Force }
+            catch { $cleanupErrors.Add("Could not remove sparse identity registry state: $($_.Exception.Message)") }
+          }
+          if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") { $cleanupErrors.Add("Sparse identity registry state remains after cleanup.") }
+
+          $certificatePath = "build/Release/src/setup/identity/ShadeTube.Developer.cer"
+          if (Test-Path $certificatePath) {
+            $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path $certificatePath).Path)
+            try { $thumbprint = $certificate.Thumbprint }
+            finally { $certificate.Dispose() }
+
+            foreach ($storeName in @("My", "Root", "TrustedPeople")) {
+              $store = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+                $storeName,
+                [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+              )
+              try {
+                $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+                $matches = $store.Certificates.Find(
+                  [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                  $thumbprint,
+                  $false
+                )
+                try { foreach ($match in $matches) { $store.Remove($match) } }
+                finally { foreach ($match in $matches) { $match.Dispose() } }
+                $remaining = $store.Certificates.Find(
+                  [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                  $thumbprint,
+                  $false
+                )
+                try { if ($remaining.Count -gt 0) { $cleanupErrors.Add("Developer certificate remains in CurrentUser\\$storeName.") } }
+                finally { foreach ($match in $remaining) { $match.Dispose() } }
+              } catch { $cleanupErrors.Add("Certificate cleanup failed for CurrentUser\\$storeName: $($_.Exception.Message)") }
+              finally { $store.Close() }
+            }
+          }
+
+          if ($cleanupErrors.Count -gt 0) {
+            $cleanupErrors | ForEach-Object { Write-Error $_ }
+            throw "Sparse identity cleanup did not finish cleanly."
+          }
+
+      - name: Upload ShadeTube and Setup executables
         uses: actions/upload-artifact@v4
         with:
           name: shadetube-windows-x64

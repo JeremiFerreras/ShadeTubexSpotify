@@ -20,7 +20,7 @@ port.
 
 ## 1. Build and run
 
-**Requirements**: Windows 10 1809+ or Windows 11 (x64); Visual Studio 2022 or newer with the **Desktop development
+**Requirements**: Windows 10 2004 (build 19041)+ or Windows 11 (x64); Visual Studio 2022 or newer with the **Desktop development
 with C++** workload (ships CMake and Ninja); Python 3 only for `tools/` and the update mock server. The first
 configure needs network access: `cmake/WebView2.cmake` downloads the pinned Microsoft.Web.WebView2 SDK into
 `<build dir>/_webview2` and links its static loader. `external/YoutubeExplode` (the C++ YouTube library, also
@@ -36,13 +36,19 @@ build.bat Debug st_audio                :: build one target
 build.bat Debug ShadeTube build\other   :: use a separate build folder
 ```
 
-Optional CMake cache arguments can be passed through `CMAKE_EXTRA_ARGS`; when set, `build.bat` reconfigures inside the Visual Studio x64 developer environment before building. For example, the Windows CI enables the experimental sparse package identity this way (the package publisher must match the signing certificate exactly): `CMAKE_EXTRA_ARGS="-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"`.
-
+The Windows Spotify Desktop output requires the sparse MSIX package identity used by GSMTC. On Windows,
+`ST_ENABLE_SPARSE_PACKAGE_IDENTITY` is **ON by default** and CMake rejects an explicit `OFF`. `build.bat` injects
+`-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON` unless `CMAKE_EXTRA_ARGS` already contains that option, so an older
+`build.ninja` cache configured with `OFF` is corrected on the next normal `build.bat` invocation. A caller can
+still pass extra CMake cache values, for example a package name and publisher (the publisher must match the signing
+certificate exactly): `CMAKE_EXTRA_ARGS="-DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting"`.
+An explicit `-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=OFF` is not silently overridden; configuration fails with the
+reason.
 
 `build.bat` finds Visual Studio with `vswhere` and enters the x64 developer environment itself (works from cmd or
-PowerShell). It configures only when `build.ninja` is missing: after adding a `tests/<module>` folder (globbed at
-configure time) re-run `cmake -S . -B build\Debug` or delete the build folder. Test programs are built by default
-(`-DST_BUILD_TESTS=OFF` skips them) into `build\<Config>\tests\<module>\`.
+PowerShell). It reconfigures an existing Windows build folder when it injects the required identity option. After
+adding a `tests/<module>` folder (globbed at configure time), that reconfigure also discovers the new target. Test
+programs are built by default (`-DST_BUILD_TESTS=OFF` skips them) into `build\<Config>\tests\<module>\`.
 
 The result is a **single self-contained exe**: static CRT, static WebView2 loader, and every file under `assets/`
 embedded as an `RCDATA` resource named by its relative path (generated `resources.rc`; names starting with `_` are

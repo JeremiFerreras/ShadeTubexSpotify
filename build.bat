@@ -13,12 +13,17 @@ if "%VSDIR%"=="" (echo Visual Studio with C++ tools not found & exit /b 1)
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 
 cd /d "%~dp0"
-rem Optional extra CMake cache arguments (used by Windows CI to build the sparse-identity variant):
-rem   set CMAKE_EXTRA_ARGS=-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity ...
+rem Windows Spotify Desktop playback requires the sparse MSIX package identity.
+rem Enable it by default even for an existing CMake cache, unless the caller explicitly supplied the option.
+rem   set CMAKE_EXTRA_ARGS=-DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
+echo(%CMAKE_EXTRA_ARGS% | findstr /I /C:"-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=" >nul
+if errorlevel 1 set "CMAKE_EXTRA_ARGS=%CMAKE_EXTRA_ARGS% -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON"
+
 if not exist "%BUILDDIR%\build.ninja" (
     cmake -S . -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CONFIG% %CMAKE_EXTRA_ARGS% || exit /b 1
 ) else if not "%CMAKE_EXTRA_ARGS%"=="" (
     rem Reconfigure inside vcvars64 so Windows SDK libraries such as windowsapp.lib remain on LIB.
+    rem This also overwrites a stale ST_ENABLE_SPARSE_PACKAGE_IDENTITY=OFF cache by default.
     cmake -S . -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CONFIG% %CMAKE_EXTRA_ARGS% || exit /b 1
 )
 if "%TARGET%"=="" (
