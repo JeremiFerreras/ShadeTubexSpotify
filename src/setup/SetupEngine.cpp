@@ -151,7 +151,7 @@ std::wstring certificateName(PCCERT_CONTEXT cert, LPCSTR oid) {
 
 // Verify both the Authenticode trust chain and the leaf publisher. A valid signature from an
 // unrelated, trusted company is not sufficient for an installer fetched as Spotify Desktop.
-void verifySpotifyPublisher(const fs::path& file) {
+void verifySpotifyPublisher(const fs::path& file, bool checkRevocation = true) {
     WINTRUST_FILE_INFO fileInfo{};
     fileInfo.cbStruct = sizeof(fileInfo);
     fileInfo.pcwszFilePath = file.c_str();
@@ -159,7 +159,7 @@ void verifySpotifyPublisher(const fs::path& file) {
     WINTRUST_DATA trust{};
     trust.cbStruct = sizeof(trust);
     trust.dwUIChoice = WTD_UI_NONE;
-    trust.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
+    trust.fdwRevocationChecks = checkRevocation ? WTD_REVOKE_WHOLECHAIN : WTD_REVOKE_NONE;
     trust.dwUnionChoice = WTD_CHOICE_FILE;
     trust.dwStateAction = WTD_STATEACTION_VERIFY;
     trust.pFile = &fileInfo;
@@ -331,7 +331,19 @@ Existing detect() {
         e.dir = reg.installLocation;
     }
     e.exe = e.dir / L"ShadeTube.exe";
-    e.spotifyInstalled = !spotifyExecutable().empty();
+    const fs::path spotifyPath = spotifyExecutable();
+    e.spotifyFound = !spotifyPath.empty();
+    if (e.spotifyFound) {
+        try {
+            // Existing installations still need a trusted Spotify AB signature, but do not
+            // require an online revocation lookup just to recognize an already-installed client.
+            verifySpotifyPublisher(spotifyPath, false);
+            e.spotifyInstalled = true;
+        } catch (const std::exception& error) {
+            e.spotifyError = toWide(error.what());
+            ST_LOG_WARN("setup", "existing Spotify executable failed publisher verification: {}", error.what());
+        }
+    }
     std::error_code ec;
     if (e.installed) {
         e.exeMissing = !fs::is_regular_file(e.exe, ec);
@@ -363,8 +375,9 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         if (plan.action == Action::Uninstall) {
             const Existing now = detect();
             if (!now.installed) {
-                // Nothing registered: still clear an identity-package registration left by an interrupted setup.
-                // Nothing registered: still clear what an aborted run may have left (shortcuts, the key).
+                // A failed/aborted setup can leave a sparse MSIX registration even when the
+                // ordinary uninstall key was never written. Remove that identity first.
+                installer::unregisterSparseIdentity(now.dir);
                 installer::unregister();
                 r.ok = true;
                 report(Step::Done, 1);
@@ -410,6 +423,13 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         report(Step::Verify, 0.08f);
 
         const Existing before = detect();
+        if (before.spotifyFound && !before.spotifyInstalled) {
+            const std::string detail = toUtf8(before.spotifyError);
+            throw std::runtime_error(
+                "A Spotify Desktop executable was found, but its Authenticode publisher could not be verified" +
+                (detail.empty() ? std::string(".") : std::string(": ") + detail + ".") +
+                " Remove that copy and install Spotify Desktop from spotify.com before continuing.");
+        }
         const bool sandbox = setupSandboxActive();
         const bool spotifyStepShown = !before.spotifyInstalled;
         if (!before.spotifyInstalled && sandbox) {

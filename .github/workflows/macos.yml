@@ -17,6 +17,7 @@ on:
       - "build-mac.sh"
       - ".github/workflows/macos.yml"
   pull_request:
+    branches: [main]
     paths: *code-paths
   workflow_dispatch:
 permissions:

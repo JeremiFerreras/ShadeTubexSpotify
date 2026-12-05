@@ -109,10 +109,12 @@ foreach ($asset in @(
         $bitmap.Dispose()
     }
 }
-# Sparse packages resolve package and application logos from the external install location.
-# Keep the paths below identical to the relative paths declared in AppxManifest.xml.
-$externalLogoDirectory = if ($PackageOnly) { $assetsDir } else { $appDir }
-Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalLogoDirectory -Force
+# The sparse package manifest resolves its logos from the external install location.
+# PackageOnly keeps assets in the build output; the installer later copies them beside ShadeTube.exe.
+# The interactive developer path writes them to the supplied external location.
+if (-not $PackageOnly) {
+    Copy-Item (Join-Path $assetsDir "*.png") -Destination $appDir -Force
+}
 
 $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>

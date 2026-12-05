@@ -22,7 +22,9 @@ struct Existing {
     std::filesystem::path dir;       // the installed folder, else the default one
     std::filesystem::path exe;       // dir\ShadeTube.exe
     std::string version;             // the installed exe's ProductVersion ("" when unknown)
-    bool spotifyInstalled = false;   // a Spotify Desktop executable was found in a supported install location
+    bool spotifyFound = false;       // a Spotify.exe candidate exists in a supported install location
+    bool spotifyInstalled = false;   // candidate's Authenticode publisher is verified as Spotify AB
+    std::wstring spotifyError;       // why a found candidate did not pass publisher verification
     bool startMenu = false, desktop = false, autostart = false;   // as they are now
     std::vector<app::installer::Instance> running;   // ShadeTubes running now (any folder)
 };

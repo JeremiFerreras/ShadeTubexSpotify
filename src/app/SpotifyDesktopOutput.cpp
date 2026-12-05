@@ -192,12 +192,13 @@ void SpotifyDesktopOutput::emitError(uint64_t tag, const std::string& message) {
 
 void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog::Track& track, int64_t startMs, bool autoplay) {
     constexpr std::string_view prefix = "spotify:track:";
-    if (track.id.rfind(prefix, 0) != 0 || track.id.size() <= prefix.size()) {
+    const std::string& uri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
+    if (uri.rfind(prefix, 0) != 0 || uri.size() <= prefix.size()) {
         emitError(source.tag, "Spotify Desktop output requires a Spotify track URI");
         return;
     }
 
-    for (const unsigned char c : std::string_view(track.id).substr(prefix.size())) {
+    for (const unsigned char c : std::string_view(uri).substr(prefix.size())) {
         if (!std::isalnum(c)) {
             emitError(source.tag, "The Spotify track URI contains an invalid identifier");
             return;
@@ -209,7 +210,7 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
         std::lock_guard lock(mutex_);
         request.generation = ++nextGeneration_;
         request.tag = source.tag;
-        request.uri = track.id;
+        request.uri = uri;
         request.title = track.name;
         request.artist = track.artistLine();
         request.durationMs = std::max<int64_t>(0, track.durationMs);
@@ -227,8 +228,8 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
     }
 
     emitState(audio::State::Loading, source.tag);
-    const std::wstring uri = toWide(track.id);
-    const HINSTANCE result = ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_HIDE);
+    const std::wstring targetUri = toWide(uri);
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", targetUri.c_str(), nullptr, nullptr, SW_HIDE);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
         {
             std::lock_guard lock(mutex_);
@@ -334,25 +335,25 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     auto nextVolumeApply = std::chrono::steady_clock::time_point{};
     uint64_t confirmedGeneration = 0;
     uint64_t endedGeneration = 0;
+    uint64_t pendingGeneration = 0;
     std::string lastMedia;
     int64_t lastPosition = 0;
     int64_t lastDuration = 0;
     bool volumePending = true;
-    // Commands remain local while Spotify has no session. This keeps their order without
-    // keeping commands_ non-empty (which would turn the timed wait into a busy loop).
+    // Commands are held locally until the requested track is confirmed. They are scoped to
+    // one request generation, so a stale Pause/Seek cannot leak into the next song.
     std::deque<Command> pendingCommands;
 
     while (!stop.stop_requested()) {
-        std::deque<Command> commands = std::move(pendingCommands);
+        std::deque<Command> freshCommands;
         std::optional<Request> request;
-        bool applyVolumeNow = false;
         {
             std::unique_lock lock(mutex_);
             wake_.wait_for(lock, std::chrono::milliseconds(250), [&] {
                 return stop.stop_requested() || !commands_.empty() || volumeDirty_;
             });
             if (stop.stop_requested()) break;
-            commands.insert(commands.end(), commands_.begin(), commands_.end());
+            freshCommands = std::move(commands_);
             commands_.clear();
             request = request_;
             if (volumeDirty_) {
@@ -360,6 +361,15 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 volumePending = true;
             }
         }
+
+        if (request && request->tag != tag_.load(std::memory_order_acquire)) request.reset();
+        const uint64_t requestGeneration = request ? request->generation : 0;
+        if (requestGeneration != pendingGeneration) {
+            pendingCommands.clear();
+            pendingGeneration = requestGeneration;
+        }
+        std::deque<Command> commands = std::move(pendingCommands);
+        commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
 
         const auto now = std::chrono::steady_clock::now();
         if (!manager && now >= nextManagerAttempt) {
@@ -385,16 +395,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
 
         if (session) {
             try {
-                for (const auto& command : commands) {
-                    switch (command.type) {
-                    case CommandType::Play: session.TryPlayAsync().get(); break;
-                    case CommandType::Pause: session.TryPauseAsync().get(); break;
-                    case CommandType::Next: session.TrySkipNextAsync().get(); break;
-                    case CommandType::Previous: session.TrySkipPreviousAsync().get(); break;
-                    case CommandType::Seek: session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get(); break;
-                    }
-                }
-
+                // Read the selected session before issuing commands. A Spotify session can exist
+                // while the URI launch is still switching away from the song that was playing.
                 const auto properties = session.TryGetMediaPropertiesAsync().get();
                 const auto timeline = session.GetTimelineProperties();
                 const auto playback = session.GetPlaybackInfo();
@@ -406,65 +408,103 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 const int64_t position = std::max<int64_t>(0, (timeline.Position() - timeline.StartTime()).count() / 10000);
                 const int64_t duration = std::max<int64_t>(
                     0, (timeline.EndTime() - timeline.StartTime()).count() / 10000);
-                const auto playbackStatus = playback.PlaybackStatus();
-                const bool isPlaying = playbackStatus == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                bool isPlaying =
+                    playback.PlaybackStatus() == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
 
-                if (request && request->tag == tag_.load(std::memory_order_acquire)) {
-                    const bool matches = matchesTrack(request->title, request->artist, title, artist);
-                    if (matches && confirmedGeneration != request->generation) {
+                const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
+                if (request && !requestActive) commands.clear();
+
+                bool justConfirmed = false;
+                int64_t publishedPosition = position;
+                if (requestActive && matchesTrack(request->title, request->artist, title, artist)) {
+                    if (confirmedGeneration != request->generation) {
                         confirmedGeneration = request->generation;
                         endedGeneration = 0;
                         lastMedia = key;
-                        if (request->startMs > 0) session.TryChangePlaybackPositionAsync(request->startMs * 10000).get();
-                        if (request->autoplay && !isPlaying) session.TryPlayAsync().get();
-                        if (!request->autoplay && isPlaying) session.TryPauseAsync().get();
+                        lastPosition = position;
+                        lastDuration = duration > 0 ? duration : request->durationMs;
+                        publishedPosition = request->startMs;
+                        if (request->startMs > 0)
+                            (void)session.TryChangePlaybackPositionAsync(request->startMs * 10000).get();
+                        if (request->autoplay && !isPlaying)
+                            isPlaying = session.TryPlayAsync().get();
+                        else if (!request->autoplay && isPlaying)
+                            isPlaying = !session.TryPauseAsync().get();
+                        justConfirmed = true;
                         ST_LOG_INFO("spotify-desktop", "Spotify confirmed: {} — {}", artist, title);
-                    } else if (confirmedGeneration == request->generation && endedGeneration != request->generation) {
-                        const bool changedTrack = key != lastMedia;
-                        const bool reachedEnd = lastDuration > 0 &&
-                            std::max(lastPosition, position) >= lastDuration - 2500;
-                        const bool stoppedAtEnd =
-                            playbackStatus == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped;
-                        // Spotify normally switches media at end, but some client builds leave the session on the
-                        // finished track and publish Stopped. Handle both so ShadeTube's queue always advances.
-                        if (reachedEnd && (changedTrack || stoppedAtEnd)) {
-                            endedGeneration = request->generation;
-                            emitEnded(request->tag);
+                    }
+                }
+
+                if (requestActive && confirmedGeneration == request->generation &&
+                    endedGeneration != request->generation && !justConfirmed) {
+                    const bool changedTrack = key != lastMedia;
+                    const bool reachedEnd = lastDuration > 0 &&
+                        std::max(lastPosition, position) >= lastDuration - 2500;
+                    const bool stoppedAtEnd =
+                        playback.PlaybackStatus() == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped;
+                    if (reachedEnd && (changedTrack || stoppedAtEnd)) {
+                        endedGeneration = request->generation;
+                        emitEnded(request->tag);
+                    }
+                }
+
+                if (requestActive && confirmedGeneration != request->generation &&
+                    now - request->openedAt > std::chrono::seconds(60) &&
+                    endedGeneration != request->generation) {
+                    endedGeneration = request->generation;
+                    emitError(request->tag, "Spotify Desktop did not confirm the requested track within 60 seconds.");
+                }
+
+                const bool controlsReady = !requestActive || confirmedGeneration == request->generation;
+                if (controlsReady) {
+                    for (const auto& command : commands) {
+                        switch (command.type) {
+                        case CommandType::Play:
+                            if (session.TryPlayAsync().get()) isPlaying = true;
+                            break;
+                        case CommandType::Pause:
+                            if (session.TryPauseAsync().get()) isPlaying = false;
+                            break;
+                        case CommandType::Next: (void)session.TrySkipNextAsync().get(); break;
+                        case CommandType::Previous: (void)session.TrySkipPreviousAsync().get(); break;
+                        case CommandType::Seek:
+                            if (session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get())
+                                publishedPosition = command.positionMs;
+                            break;
                         }
                     }
+                } else if (endedGeneration != request->generation) {
+                    pendingCommands = std::move(commands);
+                }
 
-                    if (confirmedGeneration != request->generation &&
-                        now - request->openedAt > std::chrono::seconds(60)) {
-                        endedGeneration = request->generation;
-                        emitError(request->tag, "Spotify Desktop did not confirm the requested track within 60 seconds.");
+                if (requestActive && confirmedGeneration == request->generation) {
+                    positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                    durationMs_.store(duration > 0 ? duration : request->durationMs, std::memory_order_relaxed);
+                    {
+                        std::lock_guard lock(mutex_);
+                        positionAt_ = std::chrono::steady_clock::now();
                     }
-                }
+                    playing_.store(isPlaying, std::memory_order_relaxed);
 
-                positionBaseMs_.store(position, std::memory_order_relaxed);
-                durationMs_.store(duration > 0 ? duration : (request ? request->durationMs : 0), std::memory_order_relaxed);
-                {
-                    std::lock_guard lock(mutex_);
-                    positionAt_ = std::chrono::steady_clock::now();
-                }
-                playing_.store(isPlaying, std::memory_order_relaxed);
-
-                if (request && confirmedGeneration == request->generation && endedGeneration != request->generation) {
-                    const int state = isPlaying ? static_cast<int>(audio::State::Playing)
-                                                : static_cast<int>(audio::State::Paused);
-                    if (state != lastPublishedState_) {
-                        lastPublishedState_ = state;
-                        emitState(isPlaying ? audio::State::Playing : audio::State::Paused, request->tag);
+                    if (endedGeneration != request->generation) {
+                        const int state = isPlaying ? static_cast<int>(audio::State::Playing)
+                                                    : static_cast<int>(audio::State::Paused);
+                        if (state != lastPublishedState_) {
+                            lastPublishedState_ = state;
+                            emitState(isPlaying ? audio::State::Playing : audio::State::Paused, request->tag);
+                        }
                     }
-                }
-
-                if (request && confirmedGeneration == request->generation) {
                     lastMedia = key;
                     lastPosition = position;
                     lastDuration = duration > 0 ? duration : request->durationMs;
+                } else {
+                    // Never expose the previous Spotify song's timeline as the newly requested one.
+                    playing_.store(false, std::memory_order_relaxed);
+                    if (!requestActive) lastPublishedState_ = -1;
                 }
-                if (!request) lastPublishedState_ = -1;
+
                 if (volumePending || now >= nextVolumeApply) {
-                    applyVolumeNow = true;
+                    applySpotifyVolume(volume_.load(std::memory_order_relaxed));
                     volumePending = false;
                     nextVolumeApply = now + std::chrono::seconds(2);
                 }
@@ -474,13 +514,20 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     ST_LOG_INFO("spotify-desktop", "attached to media session {}", appId);
                 }
             } catch (const std::exception& e) {
+                // A query failure must not consume controls for a track that has not yet been confirmed.
+                if (request && request->tag == tag_.load(std::memory_order_acquire) &&
+                    confirmedGeneration != request->generation && endedGeneration != request->generation) {
+                    pendingCommands = std::move(commands);
+                }
                 ST_LOG_WARN("spotify-desktop", "Spotify session query failed: {}", e.what());
             }
         } else {
-            // The Spotify client can take a moment to expose its GSMTC session after a URI is opened.
-            // Do not consume transport commands before that session exists; replay them in order once
-            // Windows makes the Spotify session available.
-            if (!commands.empty()) pendingCommands = std::move(commands);
+            // Spotify may take a few polling cycles to expose GSMTC after ShellExecute. Defer
+            // commands only while this exact request is active; a Stop with no session is a no-op.
+            if (request && request->tag == tag_.load(std::memory_order_acquire) &&
+                confirmedGeneration != request->generation && endedGeneration != request->generation) {
+                pendingCommands = std::move(commands);
+            }
 
             playing_.store(false, std::memory_order_relaxed);
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
@@ -490,14 +537,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 endedGeneration = request->generation;
                 emitError(request->tag, "Spotify Desktop did not expose a media session within 60 seconds.");
             }
-            if (volumePending) {
-                applyVolumeNow = true;
+            if (volumePending || now >= nextVolumeApply) {
+                applySpotifyVolume(volume_.load(std::memory_order_relaxed));
                 volumePending = false;
                 nextVolumeApply = now + std::chrono::seconds(2);
             }
         }
-
-        if (applyVolumeNow) applySpotifyVolume(volume_.load(std::memory_order_relaxed));
     }
 
     manager = nullptr;

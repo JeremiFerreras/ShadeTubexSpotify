@@ -956,7 +956,8 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool b
         stream_ = {};
         currentCacheKey_.clear();
         loadVia_ = "Spotify Desktop";
-        if (track.id.rfind("spotify:track:", 0) != 0) {
+        const std::string& spotifyUri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
+        if (spotifyUri.rfind("spotify:track:", 0) != 0) {
             lastError_ = "The Spotify Desktop output only supports Spotify track URIs";
             status_ = Status::Error;
             pendingSeekMs_ = -1;

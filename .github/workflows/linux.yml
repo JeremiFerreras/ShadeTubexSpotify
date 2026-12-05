@@ -19,6 +19,7 @@ on:
       - "tools/run-linux-tests.sh"
       - ".github/workflows/linux.yml"
   pull_request:
+    branches: [main]
     paths: *code-paths
   workflow_dispatch:
 permissions:

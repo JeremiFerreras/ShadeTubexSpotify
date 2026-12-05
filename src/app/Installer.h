@@ -80,6 +80,7 @@ bool startWithWindowsSetting();   // settings.json says so (false without a file
 // ShadeTube runs (a window of instanceClass() in another process), which registers it again at its next start anyway.
 // The desktop shortcut goes only when it starts the installed copy (a user's own one to a portable copy stays).
 void unregister();
+void unregisterSparseIdentity(const std::filesystem::path& appDir);   // remove an orphaned sparse MSIX identity without an uninstall registration
 // unregister(), then deletes the install folder (only ShadeTube's own files when other files live there) and, with
 // `removeUserData`, the data folder (paths::appData()). Whatever this process still uses goes once it has exited.
 void uninstall(bool removeUserData);

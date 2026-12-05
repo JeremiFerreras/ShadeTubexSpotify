@@ -562,6 +562,10 @@ bool closeInstances(const std::vector<Instance>& instances, unsigned long timeou
     return all;
 }
 
+void unregisterSparseIdentity(const fs::path& appDir) {
+    runSparseIdentityAction(appDir, L"Unregister");
+}
+
 bool isOwnFile(const fs::path& name) {
     const std::wstring n = name.filename().wstring();
     for (const wchar_t* f : {L"ShadeTube.exe", L"ShadeTube.exe.tmp", L"BENIOKU.txt", L"LICENSE.txt", L"THIRD_PARTY_NOTICES.md", L"OFL.txt",
