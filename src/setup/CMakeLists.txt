@@ -43,13 +43,20 @@ if(WIN32 AND ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
     add_custom_target(ShadeTubeIdentityPackage DEPENDS "${_identity_msix}" "${_identity_cer}")
     add_dependencies(setup_pack ShadeTubeIdentityPackage)
 
+    set(_identity_store_logo "${_identity_dir}/assets/StoreLogo.png")
+    set(_identity_square150 "${_identity_dir}/assets/Square150x150Logo.png")
+    set(_identity_square44 "${_identity_dir}/assets/Square44x44Logo.png")
     list(APPEND _identity_payload_args
         "ShadeTube.Identity.msix=${_identity_msix}"
         "ShadeTube.Developer.cer=${_identity_cer}"
         "register-sparse-package.ps1=${_identity_register_script}"
+        "StoreLogo.png=${_identity_store_logo}"
+        "Square150x150Logo.png=${_identity_square150}"
+        "Square44x44Logo.png=${_identity_square44}"
     )
     list(APPEND _identity_payload_deps
         "${_identity_msix}" "${_identity_cer}" "${_identity_register_script}"
+        "${_identity_store_logo}" "${_identity_square150}" "${_identity_square44}"
     )
 endif()
 
