@@ -150,6 +150,12 @@ public:
     SearchBatch searchMore(SearchKind kind, const std::string& query, int offset, int limit = 30, const CT& ct = {});
     static SearchBatch parseSearchBatch(SearchKind kind, const nlohmann::json& data);
 
+    // YouTube Music rows are mapped only when one complete Spotify search page contains exactly one strong match.
+    // The title, ordered credited artists and duration (within 1.5 s) must agree; edition markers must also agree.
+    // `source` must be a pinned yt:<videoId> song. Empty means no safe unique match. Throws ApiError on network errors.
+    static bool isStrongRecordingMatch(const Track& source, const Track& candidate);
+    std::string resolveYtmTrack(const Track& source, const CT& ct = {});
+
     // ---- Podcasts and profiles ------------------------------------------------------------------------------------
     // The shows (podcasts) the user follows, most recently added first (libraryV3, the "Podcasts & Shows" filter).
     // Audiobooks are left out. Throws ApiError.
