@@ -111,7 +111,8 @@ foreach ($asset in @(
 }
 # Sparse packages resolve package and application logos from the external install location.
 # Keep the paths below identical to the relative paths declared in AppxManifest.xml.
-Copy-Item (Join-Path $assetsDir "*.png") -Destination $appDir -Force
+$externalLogoDirectory = if ($PackageOnly) { $assetsDir } else { $appDir }
+Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalLogoDirectory -Force
 
 $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
