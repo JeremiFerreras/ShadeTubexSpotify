@@ -17,6 +17,11 @@ if ($Action -eq "Register" -and [Environment]::OSVersion.Version.Build -lt 19041
 if (-not (Test-Path $msixPath -PathType Leaf) -or -not (Test-Path $certificatePath -PathType Leaf)) {
     throw "The sparse identity package or its public signing certificate is missing from '$appDir'."
 }
+foreach ($assetName in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png")) {
+    if (-not (Test-Path (Join-Path $appDir $assetName) -PathType Leaf)) {
+        throw "The sparse package external logo '$assetName' is missing from '$appDir'."
+    }
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead($msixPath)
@@ -67,7 +72,8 @@ try {
             }
 
             # The package name is read from the signed MSIX; no identity string is duplicated in setup code.
-            Get-AppxPackage -Name $packageName | Remove-AppxPackage
+            # ForceUpdateFromAnyVersion updates an existing sparse registration in place. Windows keeps the
+            # previously registered package if deployment of the update fails.
             Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
 
             $registered = Get-AppxPackage -Name $packageName
