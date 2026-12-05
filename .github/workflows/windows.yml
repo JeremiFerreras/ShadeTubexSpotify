@@ -59,8 +59,12 @@ jobs:
 
           $appDirectory = (Resolve-Path "build/Release/bin").Path
           $identityDirectory = (Resolve-Path "build/Release/src/setup/identity").Path
+          $developerCertificatePath = Join-Path $identityDirectory "ShadeTube.Developer.cer"
+          $developerCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($developerCertificatePath)
+          $developerThumbprint = $developerCertificate.Thumbprint
+          $developerCertificate.Dispose()
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Identity.msix") $appDirectory -Force
-          Copy-Item (Join-Path $identityDirectory "ShadeTube.Developer.cer") $appDirectory -Force
+          Copy-Item $developerCertificatePath $appDirectory -Force
           Copy-Item (Join-Path $identityDirectory "assets/*.png") $appDirectory -Force
           $identityScript = "tools/windows/register-sparse-package.ps1"
           try {
@@ -78,6 +82,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Sparse identity cleanup failed (exit $LASTEXITCODE)." }
             if (Get-AppxPackage -Name ShadeTubeIdentity) { throw "The sparse identity package remained registered after cleanup." }
             if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") { throw "Sparse identity trust state remained after cleanup." }
+            $trustedCertificate = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $developerThumbprint
+            if ($trustedCertificate) { throw "The sparse identity developer certificate remained trusted after cleanup." }
           }
 
       - name: Upload test executables
