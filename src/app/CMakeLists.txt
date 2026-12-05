@@ -62,6 +62,12 @@ endif()
 set(ST_APP_MANIFEST "")
 if(WIN32)
     option(ST_ENABLE_SPARSE_PACKAGE_IDENTITY "Embed the sparse-package identity metadata required by GSMTC" OFF)
+    if(NOT ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
+        message(FATAL_ERROR
+            "Windows Spotify Desktop playback requires the GSMTC sparse package identity. "
+            "Configure with -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON. "
+            "The generated developer identity is for local/CI testing only; public releases need a trusted publisher certificate.")
+    endif()
     set(ST_SPARSE_PACKAGE_NAME "ShadeTube.Identity" CACHE STRING "Sparse package identity name")
     set(ST_SPARSE_PACKAGE_PUBLISHER "CN=ShadeTube Developer Testing" CACHE STRING "Must exactly match the MSIX signing certificate subject")
     if(ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
