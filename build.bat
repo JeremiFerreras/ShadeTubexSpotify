@@ -26,6 +26,16 @@ if not exist "%BUILDDIR%\build.ninja" (
     rem This also overwrites a stale ST_ENABLE_SPARSE_PACKAGE_IDENTITY=OFF cache by default.
     cmake -S . -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CONFIG% %CMAKE_EXTRA_ARGS% || exit /b 1
 )
+rem When CI explicitly requests the fast-link profile, fail before compilation if CMake did not apply it.
+echo(%CMAKE_EXTRA_ARGS% | findstr /I /C:"-DST_ENABLE_LTO=OFF" >nul
+if not errorlevel 1 (
+    findstr /B /C:"ST_ENABLE_LTO:BOOL=OFF" "%BUILDDIR%\CMakeCache.txt" >nul
+    if errorlevel 1 (
+        echo Error: ST_ENABLE_LTO=OFF was requested but is not present in "%BUILDDIR%\CMakeCache.txt".
+        exit /b 1
+    )
+)
+
 if "%TARGET%"=="" (
     cmake --build "%BUILDDIR%" || exit /b 1
 ) else (
