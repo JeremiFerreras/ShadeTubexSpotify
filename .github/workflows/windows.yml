@@ -23,6 +23,7 @@ on:
       - "cmake/**"
       - "CMakeLists.txt"
       - "build.bat"
+      - "tools/windows/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 
@@ -40,9 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build ShadeTube and developer tests
+      - name: Build ShadeTube, Setup and setup_test
         shell: cmd
-        run: build.bat Release
+        run: build.bat Release setup_test
 
       - name: Validate sparse identity build and package
         shell: pwsh
