@@ -211,8 +211,12 @@ void runSparseIdentityAction(const fs::path& appDir, const wchar_t* action) {
 
     // Default (unpackaged) builds deliberately keep the original installation flow.
     if (!haveMsix && !haveCertificate && !haveScript) return;
-    if (!haveMsix || !haveCertificate || !haveScript)
+    if (!haveScript)
+        throw std::runtime_error("ShadeTube's Windows media-control identity helper is missing.");
+    if (wcscmp(action, L"Register") == 0 && (!haveMsix || !haveCertificate))
         throw std::runtime_error("ShadeTube's Windows media-control identity payload is incomplete.");
+    // Unregister can recover from a partial install: the PowerShell helper stores the package name
+    // and only the public certificates ShadeTube itself trusted in the current user's registry.
 
     wchar_t systemDirectory[MAX_PATH]{};
     const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
