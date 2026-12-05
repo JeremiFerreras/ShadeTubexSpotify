@@ -154,6 +154,7 @@ public:
     // The title, ordered credited artists and duration (within 1.5 s) must agree; edition markers must also agree.
     // `source` must be a pinned yt:<videoId> song. Empty means no safe unique match. Throws ApiError on network errors.
     static bool isStrongRecordingMatch(const Track& source, const Track& candidate);
+    static std::string selectUniqueYtmMatch(const Track& source, const SearchBatch& page);
     std::string resolveYtmTrack(const Track& source, const CT& ct = {});
 
     // ---- Podcasts and profiles ------------------------------------------------------------------------------------
