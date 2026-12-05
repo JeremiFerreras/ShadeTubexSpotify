@@ -29,15 +29,17 @@ on:
 permissions:
   contents: read
 
+# A newer push must not cancel a Windows build that is already running.
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Windows x64 (Release, LLD + cached compilation)
+    name: Build Windows x64 (fast app artifact, then tests)
     runs-on: windows-2022
-    timeout-minutes: 150
+    # Includes the app link plus the existing test and setup-validation stages.
+    timeout-minutes: 240
     env:
       SCCACHE_GHA_ENABLED: "true"
     steps:
@@ -70,9 +72,11 @@ jobs:
 
           cmake --version
 
-      - name: Build ShadeTube, Setup and setup_test
+      # Build only the application target first. The remaining setup/tests are deliberately
+      # kept after publication so a later test failure cannot hide the usable application exe.
+      - name: Build ShadeTube.exe (Release, LLD, no LTO)
         shell: pwsh
-        timeout-minutes: 65
+        timeout-minutes: 150
         env:
           CMAKE_EXTRA_ARGS: >-
             -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON
@@ -80,22 +84,54 @@ jobs:
             -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
             -DST_ENABLE_LTO=OFF
             -DST_USE_LLD=ON
+            -DST_BUILD_TESTS=ON
             -DCMAKE_C_COMPILER_LAUNCHER=sccache
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
         run: |
-          cmd /c 'build.bat Release setup_test'
+          $t0 = Get-Date
+          cmd /c 'build.bat Release ShadeTube'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $exe = "build/Release/bin/ShadeTube.exe"
+          if (-not (Test-Path $exe)) { throw "Build reported success, but $exe does not exist." }
+          Write-Host ("ShadeTube.exe build time: {0:n1} min" -f ((Get-Date) - $t0).TotalMinutes)
+
+      - name: Upload ShadeTube.exe immediately
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadetube-windows-x64
+          path: build/Release/bin/ShadeTube.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Ninja timing log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadetube-windows-ninja-log
+          path: build/Release/.ninja_log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Keep the setup executable and the existing regression/integration tests.
+      # ShadeTube itself is already built, so this target should only add the setup/test pieces.
+      - name: Build Setup and setup_test
+        shell: pwsh
+        timeout-minutes: 45
+        run: |
+          cmake --build build/Release --target setup_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build offline catalog test targets
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           cmake --build build/Release --target library_test spotify_test mb_test spotify_output_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run offline catalog and persistence tests
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           & "build/Release/tests/library/library_test.exe"
           if ($LASTEXITCODE -ne 0) { throw "Library / catalog-identity serialization tests failed (exit $LASTEXITCODE)." }
@@ -222,12 +258,10 @@ jobs:
             throw "Sparse identity cleanup did not finish cleanly."
           }
 
-      - name: Upload ShadeTube and Setup executables
+      - name: Upload ShadeTubeSetup.exe
         uses: actions/upload-artifact@v4
         with:
-          name: shadetube-windows-x64
-          path: |
-            build/Release/bin/ShadeTube.exe
-            build/Release/bin/ShadeTubeSetup.exe
+          name: shadetube-windows-setup
+          path: build/Release/bin/ShadeTubeSetup.exe
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
