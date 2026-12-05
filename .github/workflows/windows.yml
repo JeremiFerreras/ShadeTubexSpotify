@@ -49,9 +49,13 @@ jobs:
         run: |
           cmake -S . -B build/Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTube.Identity -DST_SPARSE_PACKAGE_PUBLISHER="CN=ShadeTube Developer Testing"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/Release --target ShadeTube
+          # setup_test depends on both app and setup; rebuilding it repacks the identity-aware ShadeTube.exe
+          # into ShadeTubeSetup.exe, not just the standalone application.
+          cmake --build build/Release --target setup_test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -AppDirectory build/Release/bin -PackageOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "build/Release/tests/setup/setup_test.exe" engine silent
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload test executables
