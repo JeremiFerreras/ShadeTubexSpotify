@@ -231,19 +231,41 @@ void testRemoteOutputContract() {
     drainUi(1300);
     CHECK(output->preloadCalls == 0);
 
-    // MusicBrainz / YouTube Music / local ids without a confirmed Spotify URI fail closed.
-    Track unsupported;
-    unsupported.id = "5f1a9d42-0000-0000-0000-000000000001";
-    unsupported.name = "Unresolved open-catalog track";
-    unsupported.artists = {{"mb-artist", "Test Artist"}};
-    unsupported.durationMs = 1200;
     int localLookups = 0;
     player.localFileFor = [&](const std::string&) {
         ++localLookups;
         return std::wstring{};
     };
+
+    // A MusicBrainz recording MBID may be mapped only when the resolver returns one valid Spotify track URI.
+    Track mapped;
+    mapped.id = "5f1a9d42-0000-0000-0000-000000000001";
+    mapped.name = "Canonical MBID recording";
+    mapped.artists = {{"mb-artist", "Test Artist"}};
+    mapped.durationMs = 1200;
+    constexpr const char* mappedUri = "spotify:track:3333333333333333333333";
+    player.spotifyUriResolver = [](const Track&, const YoutubeExplode::CancellationToken&) {
+        return std::string("spotify:track:3333333333333333333333");
+    };
+    const size_t opensBeforeMapped = output->opened.size();
+    player.playContext({mapped}, 0, {"mbid-resolver-test", L"MBID resolver"});
+    CHECK(st::Dispatcher::pump(std::chrono::milliseconds(1000), [&] { return output->opened.size() == opensBeforeMapped + 1; }));
+    CHECK(output->opened.size() == opensBeforeMapped + 1);
+    CHECK(output->opened.back().uri == mappedUri);
+    CHECK(player.current() && player.current()->id == mapped.id);
+    CHECK(player.current() && player.current()->spotifyUri == mappedUri);
+    CHECK(localLookups == 0);
+
+    // YouTube Music metadata / arbitrary source IDs are not title-matched; an empty or ambiguous result stays closed.
+    Track unsupported;
+    unsupported.id = "ytm:track:unresolved-recording";
+    unsupported.name = "Unresolved open-catalog track";
+    unsupported.artists = {{"ytm-artist", "Test Artist"}};
+    unsupported.durationMs = 1200;
+    player.spotifyUriResolver = [](const Track&, const YoutubeExplode::CancellationToken&) { return std::string{}; };
     const size_t opensBeforeUnsupported = output->opened.size();
     player.playContext({unsupported}, 0, {"unsupported-test", L"Unsupported URI"});
+    CHECK(st::Dispatcher::pump(std::chrono::milliseconds(1000), [&] { return player.status() == Status::Error; }));
     CHECK(player.status() == Status::Error);
     CHECK(player.current() && player.current()->id == unsupported.id);
     CHECK(output->opened.size() == opensBeforeUnsupported);
