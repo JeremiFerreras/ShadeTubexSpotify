@@ -69,6 +69,16 @@ The requested reference is https://github.com/rxri/spicetify-extensions/tree/mai
 
 This remains a tracked, deferred requirement and is not part of the initial playback bridge. Before any integration, review current compatibility, maintenance state, Spotify's current terms and distribution constraints. Do not bundle third-party Spotify modifications or silently patch Spotify's internal client. A compliant ad-free experience may require a Spotify plan that includes ad-free playback.
 
+## Implementation status
+
+This branch currently contains the Windows-only experimental Spotify output and the interactive official Spotify Desktop installer flow. The Player passes Spotify track URIs to Spotify Desktop and does not resolve or prefetch YouTube audio for that output. Only `spotify:track:` entries are playable through this backend; MusicBrainz, YouTube Music, local files, radio and podcast entries are not converted into Spotify tracks.
+
+The installer checks for an existing desktop executable, otherwise downloads Spotify's official Windows installer, validates its Authenticode chain and the Spotify AB publisher, then launches Spotify's installer UI. It does not remove Spotify when ShadeTube is uninstalled. The ShadeTube Spotify WebView2 session remains separate from the Spotify Desktop sign-in.
+
+The sparse-package developer path is not production installer integration. The actual `ShadeTubeSetup.exe` does not yet register the GSMTC identity package. A production publisher identity/certificate and installer registration/unregistration work are still required before the output can be considered ready for general users. The current workflow validates compilation and packaging; it cannot prove playback/session control on a real Windows 10 machine.
+
+The user's requested Spicetify adblock reference remains deferred and has not been integrated. Spotify Desktop may still play ads according to the user's Spotify account and plan. ShadeTube's internal WASAPI DSP (EQ, crossfade, AutoMix and its spectrum tap) does not process Spotify Desktop's separate audio stream.
+
 ## First implementation acceptance checks
 
 - Spotify Desktop can be detected by Windows media session app ID.
