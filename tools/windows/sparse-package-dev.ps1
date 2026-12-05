@@ -122,7 +122,7 @@ $manifest = @"
   <Properties>
     <DisplayName>ShadeTube</DisplayName>
     <PublisherDisplayName>ShadeTube</PublisherDisplayName>
-    <Logo>ShadeTubeIdentityAssets\StoreLogo.png</Logo>
+    <Logo>Assets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
   <Resources>
