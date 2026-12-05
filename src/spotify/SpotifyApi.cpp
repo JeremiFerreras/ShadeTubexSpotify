@@ -1229,7 +1229,7 @@ std::string Api::resolveYtmTrack(const Track& source, const CT& ct) {
     const std::string queryText = source.name + " " + source.artistLine();
     if (source.name.empty() || source.artists.empty() || source.durationMs <= 0) return {};
 
-    const SearchBatch page = searchMore(SearchKind::Tracks, queryText, 0, 50, ct);
+    const SearchBatch page = searchMore(SearchKind::Tracks, queryText, 0, 30, ct);
     return selectUniqueYtmMatch(source, page);
 }
 
