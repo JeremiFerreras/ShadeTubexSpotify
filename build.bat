@@ -36,6 +36,24 @@ if not errorlevel 1 (
     )
 )
 
+rem If requested, validate the selected LLD executable before compiling the full application.
+echo(%CMAKE_EXTRA_ARGS% | findstr /I /C:"-DST_USE_LLD=ON" >nul
+if not errorlevel 1 (
+if not errorlevel 1 (
+    findstr /B /C:"ST_USE_LLD:BOOL=ON" "%BUILDDIR%\CMakeCache.txt" >nul
+    if errorlevel 1 (
+        echo Error: ST_USE_LLD=ON was requested but CMake did not enable it.
+        exit /b 1
+    )
+    findstr /B /C:"CMAKE_LINKER_TYPE:STRING=LLD" "%BUILDDIR%\CMakeCache.txt" >nul
+    if errorlevel 1 (
+        echo Error: CMake did not select the LLD linker.
+        exit /b 1
+    )
+    cmake --build "%BUILDDIR%" --target st_lld_link_smoke --verbose || exit /b 1
+)
+)
+
 if "%TARGET%"=="" (
     cmake --build "%BUILDDIR%" || exit /b 1
 ) else (
