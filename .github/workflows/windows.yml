@@ -51,6 +51,7 @@ jobs:
           $identityDirectory = (Resolve-Path "build/Release/src/setup/identity").Path
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Identity.msix") $appDirectory -Force
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Developer.cer") $appDirectory -Force
+          Copy-Item (Join-Path $identityDirectory "assets/*.png") $appDirectory -Force
           $identityScript = "tools/windows/register-sparse-package.ps1"
           $registered = $false
           try {
