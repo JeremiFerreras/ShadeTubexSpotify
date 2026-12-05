@@ -11,6 +11,18 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# A child powershell.exe started by CMake may not have the Certificate PSDrive
+# mounted even though the Windows certificate provider is available. Mount it
+# explicitly before using Cert:\ paths or New-SelfSignedCertificate.
+if ($Action -ne "Status" -and -not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) {
+    Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+    $certificateProvider = Get-PSProvider | Where-Object { $_.Name -eq "Certificate" } | Select-Object -First 1
+    if (-not $certificateProvider) {
+        throw "The Windows PowerShell Certificate provider is unavailable; cannot create or clean up the sparse-package signing certificate."
+    }
+    New-PSDrive -Name Cert -PSProvider $certificateProvider.Name -Root '\' -Scope Script | Out-Null
+}
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 if ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
     $identityOutDir = [System.IO.Path]::GetFullPath($OutputDirectory)
