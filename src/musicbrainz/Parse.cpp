@@ -1071,9 +1071,9 @@ std::vector<std::string> parseSpotifyTrackIdsFromRecording(const json& recording
         if (type != "free streaming" && type != "streaming") continue;
 
         const std::string resource = str(get(relation, "url"), "resource");
-        const auto scheme = resource.find("://");
-        if (scheme == std::string::npos) continue;
-        const auto hostStart = scheme + 3;
+        constexpr std::string_view kHttps = "https://";
+        if (resource.rfind(kHttps, 0) != 0) continue;
+        const size_t hostStart = kHttps.size();
         const auto pathStart = resource.find('/', hostStart);
         if (pathStart == std::string::npos || resource.substr(hostStart, pathStart - hostStart) != "open.spotify.com")
             continue;
