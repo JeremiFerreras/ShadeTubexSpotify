@@ -200,6 +200,11 @@ void verifySpotifyPublisher(const fs::path& file) {
 }
 
 void installSpotifyDesktop(const fs::path& staging) {
+    std::error_code stagingError;
+    fs::create_directories(staging, stagingError);
+    if (stagingError)
+        throw std::runtime_error("Could not create the Spotify installer staging directory");
+
     constexpr std::string_view url = "https://download.scdn.co/SpotifySetup.exe";
     http::Limits limits;
     limits.maxBytes = 128u * 1024u * 1024u;
@@ -208,7 +213,9 @@ void installSpotifyDesktop(const fs::path& staging) {
         std::string lower = target;
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return lower.starts_with("https://download.scdn.co/");
+        // The first URL is pinned to Spotify's official download page. Redirects may use a public
+        // CDN host, but every hop must remain HTTPS and must not resolve to a private/local address.
+        return lower.starts_with("https://") && http::publicUrl(target);
     };
 
     ST_LOG_INFO("setup", "Spotify Desktop is absent; downloading the official installer");
