@@ -12,12 +12,24 @@ The first GSMTC bridge is a prototype, not yet validated in the current installe
 
 Microsoft lists the `globalMediaControl` app capability as required for the `Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager` APIs. ShadeTube currently installs as an unpackaged Win32 application with a traditional EXE manifest, so access must not be assumed to work merely because the API exists on Windows 10.
 
-The preferred path to investigate is a **sparse MSIX / package identity with external location**:
+The chosen technical path is a **sparse MSIX / package identity with external location**:
 - Keep the existing `ShadeTubeSetup.exe` and its current installation directory.
 - Ship a small, signed identity package that grants package identity to the installed Win32 executable.
-- Declare the required global media control capability in the package manifest, alongside the Win32 full-trust configuration required by the sparse-package model.
+- Declare `uap7:Capability Name="globalMediaControl"` and the Win32 `runFullTrust` / `unvirtualizedResources` capabilities.
 - Register the identity package against the actual ShadeTube installation directory during install/update; unregister it during uninstall.
 - Verify that the identity-package publisher matches the signing certificate and that update/uninstall/repair preserve a consistent package identity.
+
+**Developer groundwork now exists on this branch:** CMake can embed the matching `msix` identity metadata in the EXE manifest when `ST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON`. The developer script `tools/windows/sparse-package-dev.ps1` builds, self-signs and registers a local-only identity package. It uses a self-signed certificate trusted only in the current user's `TrustedPeople` store; it is not a release signing solution and must never be bundled as a production trust anchor. The default build remains unpackaged.
+
+To test locally, configure the same package name and publisher in both the app build and the developer script, then rebuild before registering the identity package:
+
+```powershell
+cmake -S . -B build/Release -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTube.Identity -DST_SPARSE_PACKAGE_PUBLISHER="CN=ShadeTube Developer Testing"
+build.bat Release
+powershell -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -AppDirectory build/Release/bin
+```
+
+Use `-Action Uninstall` to remove the developer package registration. The developer script refuses Windows builds earlier than 19041. The actual ShadeTube installer does **not** register a package yet: production integration remains blocked on selecting a real publisher identity and obtaining a trusted signing certificate.
 
 Microsoft documents package identity with external location starting on Windows 10, version 2004 (build 19041). The GSMTC API itself dates to Windows 10, version 1809, but that does **not** remove the package-capability requirement. Windows 10 builds earlier than 19041 need a separately validated fallback; do not claim GSMTC support on them.
 
