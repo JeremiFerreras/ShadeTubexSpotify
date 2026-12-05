@@ -37,8 +37,6 @@ struct AlbumRef {
 struct Track {
     std::string id;                 // recording MBID, or "import:<hash>" for imported rows
     std::string videoId;            // pinned YouTube video for the original YouTube playback path
-    std::string spotifyUri;         // optional resolved Spotify playback URI; source id above is preserved
-    std::vector<std::string> isrcs; // recording ISRCs (matching evidence; empty when source does not provide them)
     std::string name;
     std::vector<ArtistRef> artists;
     AlbumRef album;
@@ -55,6 +53,8 @@ struct Track {
     bool queued = false;            // added to the play queue by the user (Player::playNext / enqueue / insertAt), not
                                     // part of the context it plays in: the queue panel's "Sırada" section (the player's
                                     // session keeps it; catalogs never set it)
+    std::string spotifyUri;         // optional resolved Spotify playback URI; source id above is preserved
+    std::vector<std::string> isrcs; // recording ISRCs (matching evidence; empty when source does not provide them)
 
     std::string artistLine() const; // "Artist A, Artist B"
 };
