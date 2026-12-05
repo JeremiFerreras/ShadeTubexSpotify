@@ -714,6 +714,14 @@ void lost(const std::shared_ptr<CastOutput>& out, const std::string& why) {
 }
 
 void connectTo(Device d) {
+    // This experimental Windows mode guarantees Spotify Desktop is the only audio source.
+    // Casting would replace the Spotify output with a stream-based backend and re-enable YouTube resolution.
+    if (auto* player = ctx().player; player) {
+        if (auto* output = player->remoteOutput(); output && !output->requiresStream()) {
+            toast(tr(L"Bu sürümde ses yalnızca Spotify Desktop üzerinden çalınır; başka cihazlara aktarma devre dışıdır."), true);
+            return;
+        }
+    }
     if (g.device && g.device->id == d.id && g.output) return;
     if (g.output) leaveDevice(true, true);   // another device: the old one stops, playback comes here first
     // A remembered UPnP device found by its description URL: its control URLs first.
