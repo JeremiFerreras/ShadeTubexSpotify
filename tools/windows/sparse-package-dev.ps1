@@ -12,26 +12,68 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# A child powershell.exe started by CMake may have the Certificate provider loaded
-# without its Cert: drive mounted. Check the provider first: importing the security
-# module unconditionally can fail when its extended type data was already registered.
-if ($Action -ne "Status" -and -not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) {
-    $certificateProvider = Get-PSProvider | Where-Object { $_.Name -eq "Certificate" } | Select-Object -First 1
-    if (-not $certificateProvider) {
-        $providerImportError = $null
-        try {
-            Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
-        }
-        catch {
-            $providerImportError = $_
-        }
-        $certificateProvider = Get-PSProvider | Where-Object { $_.Name -eq "Certificate" } | Select-Object -First 1
-        if (-not $certificateProvider) {
-            $detail = if ($providerImportError) { " Import error: $($providerImportError.Exception.Message)" } else { "" }
-            throw "The Windows PowerShell Certificate provider is unavailable; cannot create or clean up the sparse-package signing certificate.$detail"
+# Use .NET X509Store APIs directly. This avoids depending on the optional PowerShell
+# Certificate provider, which is absent or fails to import on some hosted Windows runners.
+function Find-UserCertificate([System.Security.Cryptography.X509Certificates.X509Store]$Store, [string]$Thumbprint) {
+    return $Store.Certificates.Find(
+        [System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+        $Thumbprint,
+        $false
+    )
+}
+
+function Remove-UserCertificate([string]$StoreName, [string]$Thumbprint) {
+    if ([string]::IsNullOrWhiteSpace($Thumbprint)) { return }
+    $store = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+        $StoreName,
+        [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+    )
+    $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    try {
+        $matches = Find-UserCertificate $store $Thumbprint
+        foreach ($match in $matches) {
+            try { $store.Remove($match) }
+            finally { $match.Dispose() }
         }
     }
-    New-PSDrive -Name Cert -PSProvider $certificateProvider.Name -Root '\' -Scope Script | Out-Null
+    finally {
+        $store.Close()
+    }
+}
+
+function New-DeveloperCertificate([string]$Subject) {
+    $rsa = [System.Security.Cryptography.RSA]::Create()
+    $rsa.KeySize = 2048
+    $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
+        $Subject,
+        $rsa,
+        [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+        [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
+    )
+    $request.CertificateExtensions.Add(
+        [System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension]::new($false, $false, 0, $false)
+    )
+    $request.CertificateExtensions.Add(
+        [System.Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+            [System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature,
+            $false
+        )
+    )
+    $ekuOids = [System.Security.Cryptography.OidCollection]::new()
+    [void]$ekuOids.Add([System.Security.Cryptography.Oid]::new("1.3.6.1.5.5.7.3.3"))
+    $request.CertificateExtensions.Add(
+        [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new($ekuOids, $false)
+    )
+    $request.CertificateExtensions.Add(
+        [System.Security.Cryptography.X509Certificates.X509SubjectKeyIdentifierExtension]::new($request.PublicKey, $false)
+    )
+    $certificate = $request.CreateSelfSigned((Get-Date).AddMinutes(-5), (Get-Date).AddYears(2))
+    if (-not $certificate.HasPrivateKey) {
+        $certificate.Dispose()
+        $rsa.Dispose()
+        throw "The generated developer certificate has no private signing key."
+    }
+    return [pscustomobject]@{ Certificate = $certificate; Key = $rsa }
 }
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 if ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
@@ -66,9 +108,8 @@ if ($Action -eq "Uninstall") {
     $thumbFile = Join-Path $identityOutDir "certificate-thumbprint.txt"
     if (Test-Path $thumbFile) {
         $thumb = (Get-Content $thumbFile -Raw).Trim()
-        foreach ($store in @("My", "TrustedPeople", "Root")) {
-            $matchingCert = Get-ChildItem ("Cert:\CurrentUser\" + $store) | Where-Object Thumbprint -eq $thumb
-            if ($matchingCert) { Remove-Item ("Cert:\CurrentUser\" + $store + "\" + $thumb) -Force }
+        foreach ($storeName in @("My", "TrustedPeople", "Root")) {
+            Remove-UserCertificate $storeName $thumb
         }
         Remove-Item $thumbFile -Force
     }
@@ -174,24 +215,49 @@ $manifest = @"
 [System.IO.File]::WriteAllText($manifestPath, $manifest, [System.Text.UTF8Encoding]::new($false))
 
 $cert = $null
-if (Test-Path $thumbprintPath) {
-    $savedThumbprint = (Get-Content $thumbprintPath -Raw).Trim()
-    $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
-        $_.Thumbprint -eq $savedThumbprint -and $_.Subject -eq $Publisher -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(30)
-    } | Select-Object -First 1
+$developerRsa = $null
+$myStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+    "My",
+    [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+)
+$myStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+try {
+    if (Test-Path $thumbprintPath) {
+        $savedThumbprint = (Get-Content $thumbprintPath -Raw).Trim()
+        $savedCertificates = Find-UserCertificate $myStore $savedThumbprint
+        foreach ($candidate in $savedCertificates) {
+            if ($candidate.Subject -eq $Publisher -and $candidate.HasPrivateKey -and $candidate.NotAfter -gt (Get-Date).AddDays(30)) {
+                $cert = $candidate
+                break
+            }
+            $candidate.Dispose()
+        }
+    }
+    if (-not $cert) {
+        $created = New-DeveloperCertificate $Publisher
+        $cert = $created.Certificate
+        $developerRsa = $created.Key
+        $myStore.Add($cert)
+    }
 }
-if (-not $cert) {
-    $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(2) -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
+finally {
+    $myStore.Close()
 }
 Set-Content -Path $thumbprintPath -Value $cert.Thumbprint -NoNewline
 $cerPath = Join-Path $outDir "ShadeTube.Developer.cer"
-Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
+[System.IO.File]::WriteAllBytes(
+    $cerPath,
+    $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)
+)
 
 $pfxPath = Join-Path $env:TEMP ("ShadeTube-dev-" + [guid]::NewGuid().ToString("N") + ".pfx")
 $pfxPasswordText = [guid]::NewGuid().ToString("N") + "A!"
 $pfxPassword = ConvertTo-SecureString $pfxPasswordText -AsPlainText -Force
 try {
-    Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pfxPassword -Force | Out-Null
+    [System.IO.File]::WriteAllBytes(
+        $pfxPath,
+        $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Pfx, $pfxPasswordText)
+    )
     if (Test-Path $msixPath) { Remove-Item $msixPath -Force }
 
     $makeAppx = Join-Path $sdk.FullName "x64/MakeAppx.exe"
@@ -205,20 +271,26 @@ try {
     # SignTool's Authenticode policy needs the self-signed developer certificate to be a temporary trust anchor.
     # PackageOnly must not leave a certificate trusted in the runner's current-user stores.
     $rootAdded = $false
+    $rootStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+        "Root",
+        [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+    )
+    $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
     try {
-        $rootCert = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint
-        if (-not $rootCert) {
-            Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-            $rootAdded = $true
-        }
+        $rootMatches = Find-UserCertificate $rootStore $cert.Thumbprint
+        $rootAdded = $rootMatches.Count -eq 0
+        foreach ($match in $rootMatches) { $match.Dispose() }
+        if ($rootAdded) { $rootStore.Add($cert) }
+    }
+    finally {
+        $rootStore.Close()
+    }
+    try {
         & $signTool verify /pa /v $msixPath
         if ($LASTEXITCODE -ne 0) { throw "SignTool verification failed with exit code $LASTEXITCODE." }
     }
     finally {
-        if ($rootAdded) {
-            $temporaryRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint
-            if ($temporaryRoot) { Remove-Item ("Cert:\CurrentUser\Root\" + $cert.Thumbprint) -Force }
-        }
+        if ($rootAdded) { Remove-UserCertificate "Root" $cert.Thumbprint }
     }
 
     if ($PackageOnly) {
@@ -227,17 +299,36 @@ try {
     }
     else {
         # The developer identity is trusted only for this Windows user, never machine-wide.
-        $trustedCert = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint
-        if (-not $trustedCert) {
-            Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
+        $trustedAdded = $false
+        $trustedStore = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+            "TrustedPeople",
+            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+        )
+        $trustedStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        try {
+            $trustedMatches = Find-UserCertificate $trustedStore $cert.Thumbprint
+            $trustedAdded = $trustedMatches.Count -eq 0
+            foreach ($match in $trustedMatches) { $match.Dispose() }
+            if ($trustedAdded) { $trustedStore.Add($cert) }
         }
-        # A developer reinstall may reuse the same package version; update the existing registration.
-        Get-AppxPackage -Name $PackageName | Remove-AppxPackage
-        Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
+        finally {
+            $trustedStore.Close()
+        }
+        try {
+            # A developer reinstall may reuse the same package version; update the existing registration.
+            Get-AppxPackage -Name $PackageName | Remove-AppxPackage
+            Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
+        }
+        catch {
+            if ($trustedAdded) { Remove-UserCertificate "TrustedPeople" $cert.Thumbprint }
+            throw
+        }
         Write-Host "Developer package identity registered for: $appDir"
         Write-Host "This self-signed identity is for local testing only; it is not suitable for distribution."
     }
 }
 finally {
     if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
+    if ($cert) { $cert.Dispose() }
+    if ($developerRsa) { $developerRsa.Dispose() }
 }
