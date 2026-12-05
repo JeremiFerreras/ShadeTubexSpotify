@@ -42,10 +42,9 @@ function Remove-UserCertificate([string]$StoreName, [string]$Thumbprint) {
 }
 
 function New-DeveloperCertificate([string]$Subject) {
-    # PowerShell 5.1 can expose RSA.KeySize as read-only for the platform implementation.
-    # Select the key size through the CSP constructor instead of assigning the property.
-    $rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new(2048)
-    $rsa.PersistKeyInCsp = $false
+    # Use the Windows CNG implementation. The constructor selects the key size without
+    # relying on PowerShell's read-only KeySize property or the legacy CSP provider.
+    $rsa = [System.Security.Cryptography.RSACng]::new(2048)
     $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
         $Subject,
         $rsa,
@@ -254,7 +253,6 @@ $cerPath = Join-Path $outDir "ShadeTube.Developer.cer"
 
 $pfxPath = Join-Path $env:TEMP ("ShadeTube-dev-" + [guid]::NewGuid().ToString("N") + ".pfx")
 $pfxPasswordText = [guid]::NewGuid().ToString("N") + "A!"
-$pfxPassword = ConvertTo-SecureString $pfxPasswordText -AsPlainText -Force
 try {
     [System.IO.File]::WriteAllBytes(
         $pfxPath,
