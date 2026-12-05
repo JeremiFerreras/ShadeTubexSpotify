@@ -473,6 +473,14 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 ST_LOG_WARN("spotify-desktop", "Spotify session query failed: {}", e.what());
             }
         } else {
+            // The Spotify client can take a moment to expose its GSMTC session after a URI is opened.
+            // Do not consume transport commands before that session exists; replay them in order once
+            // Windows makes the Spotify session available.
+            if (!commands.empty()) {
+                std::lock_guard lock(mutex_);
+                commands_.insert(commands_.begin(), commands.begin(), commands.end());
+            }
+
             playing_.store(false, std::memory_order_relaxed);
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
                 confirmedGeneration != request->generation &&
