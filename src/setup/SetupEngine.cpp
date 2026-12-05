@@ -128,6 +128,84 @@ bool setupSandboxActive() {
     return GetEnvironmentVariableW(L"SHADETUBE_SETUP_SANDBOX", value, static_cast<DWORD>(std::size(value))) > 0;
 }
 
+std::wstring quoteWindowsArgument(std::wstring_view value) {
+    std::wstring result = L"\"";
+    size_t backslashes = 0;
+    for (const wchar_t ch : value) {
+        if (ch == L'\\') {
+            ++backslashes;
+        } else if (ch == L'"') {
+            result.append(backslashes * 2 + 1, L'\\');
+            result.push_back(ch);
+            backslashes = 0;
+        } else {
+            result.append(backslashes, L'\\');
+            result.push_back(ch);
+            backslashes = 0;
+        }
+    }
+    result.append(backslashes * 2, L'\\');
+    result.push_back(L'"');
+    return result;
+}
+
+void runSparseIdentityAction(const fs::path& appDir, const wchar_t* action) {
+    const fs::path msix = appDir / L"ShadeTube.Identity.msix";
+    const fs::path certificate = appDir / L"ShadeTube.Developer.cer";
+    const fs::path script = appDir / L"register-sparse-package.ps1";
+    std::error_code ec;
+    const bool haveMsix = fs::is_regular_file(msix, ec);
+    ec.clear();
+    const bool haveCertificate = fs::is_regular_file(certificate, ec);
+    ec.clear();
+    const bool haveScript = fs::is_regular_file(script, ec);
+
+    // Builds without sparse identity metadata keep the traditional unpackaged install flow.
+    if (!haveMsix && !haveCertificate && !haveScript) return;
+    if (!haveMsix || !haveCertificate || !haveScript)
+        throw std::runtime_error("ShadeTube's Windows media-control identity payload is incomplete.");
+
+    wchar_t systemDirectory[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        throw std::runtime_error("Could not locate Windows PowerShell for package identity registration.");
+
+    const fs::path powershell = fs::path(systemDirectory) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
+    if (!fs::is_regular_file(powershell, ec))
+        throw std::runtime_error("Windows PowerShell is required to register ShadeTube's media-control identity.");
+
+    std::wstring command = quoteWindowsArgument(powershell.wstring());
+    command += L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ";
+    command += quoteWindowsArgument(script.wstring());
+    command += L" -Action ";
+    command += action;
+    command += L" -AppDirectory ";
+    command += quoteWindowsArgument(appDir.wstring());
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(powershell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, appDir.c_str(), &startup, &process)) {
+        throw std::runtime_error(std::format("Could not start the Windows package identity helper (error {}).",
+                                             GetLastError()));
+    }
+    CloseHandle(process.hThread);
+    const DWORD wait = WaitForSingleObject(process.hProcess, 120000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(process.hProcess, 1);
+        CloseHandle(process.hProcess);
+        throw std::runtime_error("Timed out while registering ShadeTube's Windows media-control identity.");
+    }
+    DWORD exitCode = 1;
+    GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hProcess);
+    if (exitCode != 0)
+        throw std::runtime_error(std::format("Windows package identity helper failed (exit code {}).", exitCode));
+
+    ST_LOG_INFO("setup", "sparse media-control identity {} for {}", action, toUtf8(appDir.wstring()));
+}
+
 std::wstring certificateName(PCCERT_CONTEXT cert, LPCSTR oid) {
     const DWORD chars = CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, const_cast<LPSTR>(oid), nullptr, 0);
     if (chars <= 1) return {};
@@ -352,6 +430,8 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         if (plan.action == Action::Uninstall) {
             const Existing now = detect();
             if (!now.installed) {
+                // Nothing registered: still clear an identity-package registration left by an interrupted setup.
+                if (!setupSandboxActive()) runSparseIdentityAction(now.dir, L"Unregister");
                 // Nothing registered: still clear what an aborted run may have left (shortcuts, the key).
                 installer::unregister();
                 r.ok = true;
@@ -376,6 +456,7 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
                 removeData = false;
                 r.dataKept = true;
             }
+            if (!setupSandboxActive()) runSparseIdentityAction(now.dir, L"Unregister");
             report(Step::Remove, 0.4f);
             installer::uninstall(removeData);
             r.steps.push_back(removeData ? L"uninstalled+data" : L"uninstalled");
@@ -439,6 +520,7 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         r.exe = o.dir / L"ShadeTube.exe";
         r.steps.push_back(L"files");
         report(Step::Register, 0.9f);
+        if (!sandbox) runSparseIdentityAction(o.dir, L"Register");
         if (before.installed && !samePath(before.dir, o.dir)) {
             // Moved: the old folder's files go, and a shortcut still starting the old exe was not asked for again.
             removeOldFolder(before.dir);
