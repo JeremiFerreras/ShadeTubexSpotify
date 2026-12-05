@@ -249,21 +249,28 @@ void installSpotifyDesktop(const fs::path& staging) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(8);
     fs::path installed;
     std::string lastVerifyError;
+    bool installedVerified = false;
     while (std::chrono::steady_clock::now() < deadline) {
         installed = spotifyExecutable();
-        if (!installed.empty()) {
+        if (!installed.empty() && !installedVerified) {
             try {
                 verifySpotifyPublisher(installed);
-                CloseHandle(process.hProcess);
-                ST_LOG_INFO("setup", "verified Spotify Desktop installation at {}", toUtf8(installed.wstring()));
-                return;
+                installedVerified = true;
             } catch (const std::exception& e) {
                 lastVerifyError = e.what();
             }
         }
+
+        // Keep the temporary installer in place until Spotify's own bootstrapper exits. A child may
+        // still be reading adjacent files after the app executable has appeared on disk.
         const DWORD wait = WaitForSingleObject(process.hProcess, 250);
         if (wait == WAIT_FAILED) break;
-        if (wait == WAIT_OBJECT_0) Sleep(250);  // bootstrapper exited; the desktop app may still be finishing installation
+        if (wait == WAIT_OBJECT_0 && installedVerified) {
+            CloseHandle(process.hProcess);
+            ST_LOG_INFO("setup", "verified Spotify Desktop installation at {}", toUtf8(installed.wstring()));
+            return;
+        }
+        if (wait == WAIT_OBJECT_0) Sleep(250);
     }
     DWORD exitCode = STILL_ACTIVE;
     GetExitCodeProcess(process.hProcess, &exitCode);
