@@ -33,6 +33,9 @@
 #include "app/Shell.h"
 #include "app/SmartShuffle.h"
 #include "app/Smtc.h"
+#ifdef _WIN32
+#include "app/SpotifyDesktopOutput.h"
+#endif
 #ifdef __APPLE__
 #include "app/MacMenu.h"
 #endif
@@ -167,6 +170,10 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     background(Priority::Low, [cache = audioCache_.get()] { cache->load(); });
     player_ = std::make_unique<player::Player>(*matcher_);
     player_->setCache(audioCache_.get());
+#ifdef _WIN32
+    // Spotify Desktop owns music decoding/output; ShadeTube keeps the catalog and queue.
+    player_->setRemoteOutput(std::make_shared<SpotifyDesktopOutput>(Settings::get().volume), false);
+#endif
     // YouTube Music (the open catalog's other choice) talks through the same YouTube session as playback.
     ytm::setClient(matcher_->client());
     source::applyOpenCatalog();

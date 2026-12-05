@@ -1,0 +1,92 @@
+#pragma once
+
+// Playback on the official Spotify Desktop client. The app owns the queue and metadata;
+// Spotify owns decoding and the actual audio output. This backend intentionally does not
+// resolve a YouTube stream.
+#include "player/RemoteOutput.h"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <thread>
+
+namespace st::app {
+
+class SpotifyDesktopOutput final : public player::RemoteOutput {
+public:
+    explicit SpotifyDesktopOutput(float initialVolume = 1.f);
+    ~SpotifyDesktopOutput() override;
+
+    SpotifyDesktopOutput(const SpotifyDesktopOutput&) = delete;
+    SpotifyDesktopOutput& operator=(const SpotifyDesktopOutput&) = delete;
+
+    void setEvents(audio::EngineEvents events) override;
+    void open(const audio::StreamSource& source, const catalog::Track& track, int64_t startMs, bool autoplay) override;
+    void preload(const audio::StreamSource& source, const catalog::Track& track) override;
+    void clearPreload() override;
+    void play() override;
+    void pause() override;
+    void stop() override;
+    void seek(int64_t ms) override;
+    void setVolume(float volume) override;
+    float volume() const override;
+
+    uint64_t currentTag() const override;
+    int64_t positionMs() const override;
+    int64_t durationMs() const override;
+    audio::AudioEngine::Clock clock() const override;
+    bool acceptsWebm() const override { return false; }
+
+    // Unlike a cast receiver, Spotify resolves the Spotify URI itself. The Player must not
+    // call MatchService or prefetch a YouTube stream for this output.
+    bool requiresStream() const override { return false; }
+
+private:
+    enum class CommandType { Play, Pause, Next, Previous, Seek };
+    struct Command {
+        CommandType type = CommandType::Play;
+        int64_t positionMs = 0;
+    };
+    struct Request {
+        uint64_t generation = 0;
+        uint64_t tag = 0;
+        std::string uri;
+        std::string title;
+        std::string artist;
+        int64_t durationMs = 0;
+        int64_t startMs = 0;
+        bool autoplay = true;
+        std::chrono::steady_clock::time_point openedAt;
+    };
+
+    void run(std::stop_token stop);
+    void enqueue(Command command);
+    void emitState(audio::State state, uint64_t tag);
+    void emitEnded(uint64_t tag);
+    void emitError(uint64_t tag, const std::string& message);
+
+    mutable std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<Command> commands_;
+    std::optional<Request> request_;
+    audio::EngineEvents events_;
+    std::jthread worker_;
+
+    std::atomic<uint64_t> tag_{0};
+    std::atomic<int64_t> positionBaseMs_{0};
+    std::atomic<int64_t> durationMs_{0};
+    std::atomic<float> volume_{1.f};
+    std::atomic<bool> playing_{false};
+    std::chrono::steady_clock::time_point positionAt_{};
+    bool volumeDirty_ = true;
+    uint64_t nextGeneration_ = 0;
+    std::atomic<int> lastPublishedState_{-1};
+};
+
+} // namespace st::app

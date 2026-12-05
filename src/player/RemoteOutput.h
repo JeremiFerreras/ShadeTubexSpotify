@@ -43,6 +43,8 @@ public:
     // The device plays WebM / Opus (YouTube's high quality stream) as it is. False: the player asks for AAC, which every
     // device takes without a transcode.
     virtual bool acceptsWebm() const = 0;
+    // True when open() needs a resolved media stream. Spotify Desktop opens the track URI itself.
+    virtual bool requiresStream() const { return true; }
 };
 
 } // namespace st::player

@@ -240,11 +240,12 @@ add_executable(ShadeTube WIN32
     ${CMAKE_CURRENT_BINARY_DIR}/resources.rc
 )
 if(WIN32)
+    target_sources(ShadeTube PRIVATE SpotifyDesktopOutput.cpp SpotifyDesktopOutput.h)
     # windowsapp: C++/WinRT SystemMediaTransportControls (Smtc). bcrypt: MD5 for Last.fm signatures, AES-GCM / ECDH for
     # "Birlikte dinle". crypt32: DPAPI. winhttp: the MQTT WebSocket of "Birlikte dinle". secur32: the Windows display name.
     # ws2_32 + iphlpapi + qrcodegen: the phone remote control (LAN server, adapter addresses, pairing QR code).
     target_link_libraries(ShadeTube PRIVATE st_ui st_video st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_ytmusic st_catalog st_audio st_install st_core webview2
-        windowsapp bcrypt crypt32 winhttp secur32 ws2_32 iphlpapi qrcodegen)
+        windowsapp bcrypt crypt32 winhttp secur32 ws2_32 iphlpapi qrcodegen mmdevapi shell32)
 else()
     # Linux (docs/DEVELOPMENT.md 3.86): the Windows-only sources out, their Linux counterparts in. GtkApplication +
     # GDBus (MPRIS, tray, notifications, single instance), WebKitGTK 6.0 (the Spotify login window), librsvg (the

@@ -946,6 +946,34 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool b
 
     const Track track = items_[order_[orderIndex]];
 
+    // Spotify Desktop is the audio backend on Windows. Spotify-backed rows are sent by URI;
+    // they must never enter local-file / podcast / YouTube stream resolution.
+    if (remote_ && !remote_->requiresStream()) {
+        live_ = false;
+        direct_ = false;
+        currentLocal_ = false;
+        match_.reset();
+        stream_ = {};
+        currentCacheKey_.clear();
+        loadVia_ = "Spotify Desktop";
+        if (track.id.rfind("spotify:track:", 0) != 0) {
+            lastError_ = "The Spotify Desktop output only supports Spotify track URIs";
+            status_ = Status::Error;
+            pendingSeekMs_ = -1;
+            if (onError) onError(tr(L"Spotify Desktop only supports Spotify music tracks"));
+            notify();
+            scheduleErrorAdvance();
+            return;
+        }
+        status_ = Status::Buffering;
+        audio::StreamSource source;
+        source.durationMsHint = track.durationMs;
+        source.tag = tag;
+        outOpen(source, track, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, autoplay);
+        notify();
+        return;
+    }
+
     // Internet radio: an endless stream straight from the station (no match, no duration; a start position only
     // matters to tracks, so a restored station resumes live).
     const std::optional<LiveStream> live = liveStreamFor ? liveStreamFor(track) : std::nullopt;
@@ -1077,6 +1105,8 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool b
 }
 
 void Player::maybePrefetch() {
+    // The external Spotify player owns its own buffering; don't resolve a YouTube stream for the upcoming item.
+    if (remote_ && !remote_->requiresStream()) return;
     // Nothing is preloaded for or after a live item: a station never ends, and opening one early would stream it.
     // A crossfade needs the next track ready, so it implies preloading.
     const bool preload = remote_ || Settings::get().preloadNext || Settings::get().crossfadeSec > 0;
@@ -1176,7 +1206,7 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
         engine_->stop();
         remote_->setEvents(makeEvents());
     }
-    ST_LOG_INFO("player", "output: {}{}", remote_ ? "cast device" : "this PC",
+    ST_LOG_INFO("player", "output: {}{}", remote_ ? (remote_->requiresStream() ? "cast device" : "Spotify Desktop") : "this PC",
                 loaded ? (wasPlaying && keepPlaying ? ", playing on" : ", paused") : "");
     if (loaded) {
         const int keepRetries = retries_;
@@ -1264,6 +1294,16 @@ void Player::onEngineEnded(uint64_t finished, uint64_t next) {
 }
 
 void Player::onEngineError(audio::ErrorKind kind, const std::string& message, uint64_t tag) {
+    if (remote_ && !remote_->requiresStream()) {
+        lastError_ = message;
+        status_ = Status::Error;
+        pendingSeekMs_ = -1;
+        ST_LOG_WARN("player", "Spotify Desktop playback failed: {}", message);
+        if (onError) onError(tr(L"Spotify Desktop could not play this track — moving to the next one"));
+        notify();
+        scheduleErrorAdvance();
+        return;  // never fall back to YouTube for a Spotify Desktop track
+    }
     if (kind == audio::ErrorKind::Device) {
         // No output device opens (another app holds it exclusively, it was unplugged before Windows picked another
         // default, there is none): nothing is wrong with the item. The engine reports it once per outage, keeps trying
