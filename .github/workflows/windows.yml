@@ -136,11 +136,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $cleanupErrors.Add("Sparse identity unregister script failed with exit $LASTEXITCODE.") }
           }
 
-          try {
-            $remainingPackages = @(Get-AppxPackage -Name "ShadeTubeIdentity")
-            foreach ($package in $remainingPackages) { Remove-AppxPackage -Package $package.PackageFullName }
-            if (@(Get-AppxPackage -Name "ShadeTubeIdentity").Count -gt 0) { $cleanupErrors.Add("The sparse identity package remains registered.") }
-          } catch { $cleanupErrors.Add("Could not verify/remove the sparse identity package: $($_.Exception.Message)") }
+          # The Windows PowerShell unregister script above already removes and verifies the package.
+          # Do not load the Appx module a second time from PowerShell 7 (pwsh); it is unsupported there.
 
           if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") {
             try { Remove-Item -Path "HKCU:\Software\ShadeTube\SparseIdentity" -Recurse -Force }
