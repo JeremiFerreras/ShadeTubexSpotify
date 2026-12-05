@@ -956,21 +956,66 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool b
         stream_ = {};
         currentCacheKey_.clear();
         loadVia_ = "Spotify Desktop";
-        const std::string& spotifyUri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
-        if (spotifyUri.rfind("spotify:track:", 0) != 0) {
-            lastError_ = "The Spotify Desktop output only supports Spotify track URIs";
+        const std::string& existingUri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
+
+        auto failSpotifyResolve = [this, tag, track](const std::string& error) {
+            if (tag != currentTag_) return;
+            lastError_ = error;
             status_ = Status::Error;
             pendingSeekMs_ = -1;
-            if (onError) onError(tr(L"Spotify Desktop only supports Spotify music tracks"));
+            ST_LOG_WARN("player", "Spotify Desktop could not resolve \"{}\": {}", track.name, error);
+            if (onError) onError(tr(L"Spotify Desktop could not find a safe match — moving to the next track"));
             notify();
             scheduleErrorAdvance();
+        };
+        auto openSpotify = [this, tag, orderIndex, startMs, autoplay, track](const std::string& uri) {
+            if (tag != currentTag_ || !validSpotifyTrackUri(uri)) return;
+            // Persist the resolved URI on the queue item so saved queues and later replays do not repeat the lookup.
+            if (orderIndex >= 0 && orderIndex < static_cast<int>(order_.size())) {
+                const int itemIndex = order_[orderIndex];
+                if (itemIndex >= 0 && itemIndex < static_cast<int>(items_.size()) && items_[itemIndex].id == track.id)
+                    items_[itemIndex].spotifyUri = uri;
+            }
+            Track playable = track;
+            playable.spotifyUri = uri;
+            status_ = Status::Buffering;
+            audio::StreamSource source;
+            source.durationMsHint = playable.durationMs;
+            source.tag = tag;
+            outOpen(source, playable, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, autoplay);
+            notify();
+        };
+
+        if (validSpotifyTrackUri(existingUri)) {
+            openSpotify(existingUri);
+            notify();
             return;
         }
-        status_ = Status::Buffering;
-        audio::StreamSource source;
-        source.durationMsHint = track.durationMs;
-        source.tag = tag;
-        outOpen(source, track, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, autoplay);
+
+        // Only the injected canonical resolver may bridge source IDs to Spotify. It returns empty when no unique
+        // MusicBrainz recording match exists; this branch never falls through to local files or YouTube audio.
+        if (!spotifyUriResolver) {
+            failSpotifyResolve("The Spotify Desktop output requires a valid Spotify track URI or a configured MBID resolver");
+            return;
+        }
+        const auto token = resolveCts_->token();
+        const auto resolver = spotifyUriResolver;
+        async(
+            Priority::High, life_.ref(), [resolver, track, token] { return resolver(track, token); },
+            [this, tag, failSpotifyResolve, openSpotify](Result<std::string> result) {
+                if (tag != currentTag_) return;
+                if (!result) {
+                    const std::string error = result.errorMessage();
+                    if (error.find("canceled") != std::string::npos) return;
+                    failSpotifyResolve(error);
+                    return;
+                }
+                if (!validSpotifyTrackUri(*result)) {
+                    failSpotifyResolve("No unique Spotify track match was returned for this source recording");
+                    return;
+                }
+                openSpotify(*result);
+            });
         notify();
         return;
     }
