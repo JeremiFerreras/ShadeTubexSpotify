@@ -12,14 +12,24 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# A child powershell.exe started by CMake may not have the Certificate PSDrive
-# mounted even though the Windows certificate provider is available. Mount it
-# explicitly before using Cert:\ paths or New-SelfSignedCertificate.
+# A child powershell.exe started by CMake may have the Certificate provider loaded
+# without its Cert: drive mounted. Check the provider first: importing the security
+# module unconditionally can fail when its extended type data was already registered.
 if ($Action -ne "Status" -and -not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) {
-    Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
     $certificateProvider = Get-PSProvider | Where-Object { $_.Name -eq "Certificate" } | Select-Object -First 1
     if (-not $certificateProvider) {
-        throw "The Windows PowerShell Certificate provider is unavailable; cannot create or clean up the sparse-package signing certificate."
+        $providerImportError = $null
+        try {
+            Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+        }
+        catch {
+            $providerImportError = $_
+        }
+        $certificateProvider = Get-PSProvider | Where-Object { $_.Name -eq "Certificate" } | Select-Object -First 1
+        if (-not $certificateProvider) {
+            $detail = if ($providerImportError) { " Import error: $($providerImportError.Exception.Message)" } else { "" }
+            throw "The Windows PowerShell Certificate provider is unavailable; cannot create or clean up the sparse-package signing certificate.$detail"
+        }
     }
     New-PSDrive -Name Cert -PSProvider $certificateProvider.Name -Root '\' -Scope Script | Out-Null
 }
