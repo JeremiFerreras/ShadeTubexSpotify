@@ -475,7 +475,8 @@ bool closeInstances(const std::vector<Instance>& instances, unsigned long timeou
 bool isOwnFile(const fs::path& name) {
     const std::wstring n = name.filename().wstring();
     for (const wchar_t* f : {L"ShadeTube.exe", L"ShadeTube.exe.tmp", L"BENIOKU.txt", L"LICENSE.txt", L"THIRD_PARTY_NOTICES.md", L"OFL.txt",
-                             L"ShadeTube.Identity.msix", L"ShadeTube.Developer.cer", L"register-sparse-package.ps1"})
+                             L"ShadeTube.Identity.msix", L"ShadeTube.Developer.cer", L"register-sparse-package.ps1",
+                             L"StoreLogo.png", L"Square150x150Logo.png", L"Square44x44Logo.png"})
         if (iequals(n, f)) return true;
     return updater::isUpdaterFileName(n);
 }
