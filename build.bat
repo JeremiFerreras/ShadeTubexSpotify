@@ -16,7 +16,7 @@ cd /d "%~dp0"
 rem Windows Spotify Desktop playback requires the sparse MSIX package identity.
 rem Enable it by default even for an existing CMake cache, unless the caller explicitly supplied the option.
 rem   set CMAKE_EXTRA_ARGS=-DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
-echo(%CMAKE_EXTRA_ARGS% | findstr /I /C:"-DST_ENABLE_SPARSE_PACKAGE_IDENTITY=" >nul
+echo(%CMAKE_EXTRA_ARGS% | findstr /I /C:"-DST_ENABLE_SPARSE_PACKAGE_IDENTITY" >nul
 if errorlevel 1 set "CMAKE_EXTRA_ARGS=%CMAKE_EXTRA_ARGS% -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON"
 
 if not exist "%BUILDDIR%\build.ninja" (
