@@ -149,6 +149,17 @@ static void testYtmRecordingMatch() {
     spotify.album.name = "Example Album";
     spotify.durationMs = 183500;
     CHECK(Api::isStrongRecordingMatch(source, spotify)); // 1.5 s tolerance, punctuation and case are ignored
+    SearchBatch one;
+    one.results.tracks = {spotify};
+    CHECK(Api::selectUniqueYtmMatch(source, one) == spotify.id);
+    one.results.tracks.push_back(spotify); // duplicate rows for the same Spotify URI are still one identity
+    CHECK(Api::selectUniqueYtmMatch(source, one) == spotify.id);
+    Track second = spotify;
+    second.id = "spotify:track:1123456789012345678901";
+    one.results.tracks.push_back(second);
+    CHECK(Api::selectUniqueYtmMatch(source, one).empty()); // two strong IDs are ambiguous
+    one.nextOffset = 50;
+    CHECK(Api::selectUniqueYtmMatch(source, one).empty()); // never accept from a partial page
 
     auto other = spotify;
     other.durationMs = 183501;
