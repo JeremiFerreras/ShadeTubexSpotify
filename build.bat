@@ -39,7 +39,6 @@ if not errorlevel 1 (
 rem If requested, validate the selected LLD executable before compiling the full application.
 echo(%CMAKE_EXTRA_ARGS% | findstr /I /C:"-DST_USE_LLD=ON" >nul
 if not errorlevel 1 (
-if not errorlevel 1 (
     findstr /B /C:"ST_USE_LLD:BOOL=ON" "%BUILDDIR%\CMakeCache.txt" >nul
     if errorlevel 1 (
         echo Error: ST_USE_LLD=ON was requested but CMake did not enable it.
