@@ -11,7 +11,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
-$appDir = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $AppDirectory))
+if ([System.IO.Path]::IsPathRooted($AppDirectory)) {
+    $appDir = [System.IO.Path]::GetFullPath($AppDirectory)
+}
+else {
+    $appDir = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $AppDirectory))
+}
 $osBuild = [Environment]::OSVersion.Version.Build
 
 if ($Action -eq "Status") {
@@ -26,7 +31,13 @@ if ($Action -eq "Uninstall") {
         Write-Host "Removed $($package.PackageFullName)"
     }
     $assetDir = Join-Path $appDir "ShadeTubeIdentityAssets"
-    if (Test-Path $assetDir) { Remove-Item $assetDir -Recurse -Force }
+    foreach ($name in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png")) {
+        $asset = Join-Path $assetDir $name
+        if (Test-Path $asset) { Remove-Item $asset -Force }
+    }
+    if ((Test-Path $assetDir) -and @(Get-ChildItem $assetDir -Force).Count -eq 0) {
+        Remove-Item $assetDir -Force
+    }
     $thumbFile = Join-Path $repoRoot "build/identity-dev/certificate-thumbprint.txt"
     if (Test-Path $thumbFile) {
         $thumb = (Get-Content $thumbFile -Raw).Trim()
