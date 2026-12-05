@@ -37,13 +37,9 @@ if ($Action -eq "Uninstall") {
         Remove-AppxPackage -Package $package.PackageFullName
         Write-Host "Removed $($package.PackageFullName)"
     }
-    $assetDir = Join-Path $appDir "ShadeTubeIdentityAssets"
     foreach ($name in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png")) {
-        $asset = Join-Path $assetDir $name
+        $asset = Join-Path $appDir $name
         if (Test-Path $asset) { Remove-Item $asset -Force }
-    }
-    if ((Test-Path $assetDir) -and @(Get-ChildItem $assetDir -Force).Count -eq 0) {
-        Remove-Item $assetDir -Force
     }
     $thumbFile = Join-Path $identityOutDir "certificate-thumbprint.txt"
     if (Test-Path $thumbFile) {
@@ -94,7 +90,6 @@ New-Item -ItemType Directory -Force -Path $packageRoot, $assetsDir | Out-Null
 $manifestPath = Join-Path $packageRoot "AppxManifest.xml"
 $msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
 $thumbprintPath = Join-Path $outDir "certificate-thumbprint.txt"
-$externalAssets = Join-Path $appDir "ShadeTubeIdentityAssets"
 
 # The package has no Start-menu entry, but its manifest still needs valid PNG asset files.
 Add-Type -AssemblyName System.Drawing
@@ -116,8 +111,7 @@ foreach ($asset in @(
 }
 # Sparse packages resolve package and application logos from the external install location.
 # Keep the paths below identical to the relative paths declared in AppxManifest.xml.
-New-Item -ItemType Directory -Force -Path $externalAssets | Out-Null
-Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalAssets -Force
+Copy-Item (Join-Path $assetsDir "*.png") -Destination $appDir -Force
 
 $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -131,7 +125,7 @@ $manifest = @"
   <Properties>
     <DisplayName>ShadeTube</DisplayName>
     <PublisherDisplayName>ShadeTube</PublisherDisplayName>
-    <Logo>ShadeTubeIdentityAssets\StoreLogo.png</Logo>
+    <Logo>StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
   <Resources>
@@ -147,7 +141,7 @@ $manifest = @"
   </Capabilities>
   <Applications>
     <Application Id="ShadeTube" Executable="ShadeTube.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements AppListEntry="none" DisplayName="ShadeTube" Description="ShadeTube developer identity package" BackgroundColor="transparent" Square150x150Logo="ShadeTubeIdentityAssets\Square150x150Logo.png" Square44x44Logo="ShadeTubeIdentityAssets\Square44x44Logo.png" />
+      <uap:VisualElements AppListEntry="none" DisplayName="ShadeTube" Description="ShadeTube developer identity package" BackgroundColor="transparent" Square150x150Logo="Square150x150Logo.png" Square44x44Logo="Square44x44Logo.png" />
     </Application>
   </Applications>
 </Package>
