@@ -57,6 +57,29 @@ else()
     endif()
 endif()
 
+# Optional sparse MSIX identity. This keeps the existing EXE installer and install directory.
+# The default build stays unpackaged until a trusted publisher certificate is selected.
+set(ST_APP_MANIFEST "")
+if(WIN32)
+    option(ST_ENABLE_SPARSE_PACKAGE_IDENTITY "Embed the sparse-package identity metadata required by GSMTC" OFF)
+    set(ST_SPARSE_PACKAGE_NAME "ShadeTube.Identity" CACHE STRING "Sparse package identity name")
+    set(ST_SPARSE_PACKAGE_PUBLISHER "CN=ShadeTube Developer Testing" CACHE STRING "Must exactly match the MSIX signing certificate subject")
+    if(ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
+        if(NOT ST_SPARSE_PACKAGE_NAME MATCHES "^[A-Za-z0-9.-]+$")
+            message(FATAL_ERROR "ST_SPARSE_PACKAGE_NAME contains invalid characters")
+        endif()
+        if(ST_SPARSE_PACKAGE_PUBLISHER STREQUAL "")
+            message(FATAL_ERROR "ST_SPARSE_PACKAGE_PUBLISHER must match the MSIX signing certificate subject")
+        endif()
+        set(ST_MSIX_IDENTITY_ELEMENT "  <msix xmlns=\"urn:schemas-microsoft-com:msix.v1\" publisher=\"${ST_SPARSE_PACKAGE_PUBLISHER}\" packageName=\"${ST_SPARSE_PACKAGE_NAME}\" applicationId=\"ShadeTube\"/>")
+    else()
+        set(ST_MSIX_IDENTITY_ELEMENT "")
+    endif()
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ShadeTube.manifest"
+                   "${CMAKE_CURRENT_BINARY_DIR}/ShadeTube.manifest" @ONLY)
+    set(ST_APP_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/ShadeTube.manifest")
+endif()
+
 add_executable(ShadeTube WIN32
     main.cpp
     AboutSettings.cpp
@@ -236,7 +259,7 @@ add_executable(ShadeTube WIN32
     VideoWindow.cpp VideoWindow.h
     OfficialVideo.cpp OfficialVideo.h OfficialVideoCache.cpp OfficialVideoCache.h
     Visualizer.cpp Visualizer.h
-    ShadeTube.manifest
+    ${ST_APP_MANIFEST}
     ${CMAKE_CURRENT_BINARY_DIR}/resources.rc
 )
 if(WIN32)
