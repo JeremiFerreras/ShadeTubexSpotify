@@ -23,11 +23,15 @@ if(WIN32 AND ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
     set(_identity_dir "${CMAKE_CURRENT_BINARY_DIR}/identity")
     set(_identity_msix "${_identity_dir}/ShadeTube.Identity.msix")
     set(_identity_cer "${_identity_dir}/ShadeTube.Developer.cer")
+    set(_identity_store_logo "${_identity_dir}/assets/StoreLogo.png")
+    set(_identity_square150 "${_identity_dir}/assets/Square150x150Logo.png")
+    set(_identity_square44 "${_identity_dir}/assets/Square44x44Logo.png")
     set(_identity_helper "${CMAKE_SOURCE_DIR}/tools/windows/sparse-package-dev.ps1")
     set(_identity_register_script "${CMAKE_SOURCE_DIR}/tools/windows/register-sparse-package.ps1")
 
     add_custom_command(
         OUTPUT "${_identity_msix}" "${_identity_cer}"
+        BYPRODUCTS "${_identity_store_logo}" "${_identity_square150}" "${_identity_square44}"
         COMMAND "${ST_WINDOWS_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
                 -File "${_identity_helper}"
                 -AppDirectory "$<TARGET_FILE_DIR:ShadeTube>"
@@ -43,9 +47,6 @@ if(WIN32 AND ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
     add_custom_target(ShadeTubeIdentityPackage DEPENDS "${_identity_msix}" "${_identity_cer}")
     add_dependencies(setup_pack ShadeTubeIdentityPackage)
 
-    set(_identity_store_logo "${_identity_dir}/assets/StoreLogo.png")
-    set(_identity_square150 "${_identity_dir}/assets/Square150x150Logo.png")
-    set(_identity_square44 "${_identity_dir}/assets/Square44x44Logo.png")
     list(APPEND _identity_payload_args
         "ShadeTube.Identity.msix=${_identity_msix}"
         "ShadeTube.Developer.cer=${_identity_cer}"
