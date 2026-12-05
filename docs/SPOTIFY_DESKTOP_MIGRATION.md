@@ -29,7 +29,7 @@ build.bat Release
 powershell -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -AppDirectory build/Release/bin
 ```
 
-Use `-Action Uninstall` to remove the developer package registration. The developer script refuses Windows builds earlier than 19041. The actual ShadeTube installer does **not** register a package yet: production integration remains blocked on selecting a real publisher identity and obtaining a trusted signing certificate.
+For CI or a package-validation-only pass that should not register the identity on the current Windows account, append `-PackageOnly`. Use `-Action Uninstall` to remove the developer package registration, its test assets and the helper-managed development certificate. The developer script refuses Windows builds earlier than 19041. The actual ShadeTube installer does **not** register a package yet: production integration remains blocked on selecting a real publisher identity and obtaining a trusted signing certificate.
 
 Microsoft documents package identity with external location starting on Windows 10, version 2004 (build 19041). The GSMTC API itself dates to Windows 10, version 1809, but that does **not** remove the package-capability requirement. Windows 10 builds earlier than 19041 need a separately validated fallback; do not claim GSMTC support on them.
 
