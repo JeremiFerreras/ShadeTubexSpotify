@@ -42,8 +42,10 @@ function Remove-UserCertificate([string]$StoreName, [string]$Thumbprint) {
 }
 
 function New-DeveloperCertificate([string]$Subject) {
-    $rsa = [System.Security.Cryptography.RSA]::Create()
-    $rsa.KeySize = 2048
+    # PowerShell 5.1 can expose RSA.KeySize as read-only for the platform implementation.
+    # Select the key size through the CSP constructor instead of assigning the property.
+    $rsa = [System.Security.Cryptography.RSACryptoServiceProvider]::new(2048)
+    $rsa.PersistKeyInCsp = $false
     $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
         $Subject,
         $rsa,
