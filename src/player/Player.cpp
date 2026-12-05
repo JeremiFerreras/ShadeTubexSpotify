@@ -619,6 +619,11 @@ void Player::refreshSpeech() {
 
 void Player::togglePause() {
     if (filtered(Command::TogglePause)) return;
+    if (remote_ && !remote_->requiresStream() && status_ == Status::Resolving) {
+        if (spotifyResolvePaused_) play();
+        else pause();
+        return;
+    }
     if (status_ == Status::Playing || status_ == Status::Buffering) pause();
     else play();
 }
