@@ -6,11 +6,18 @@ param(
     [string]$PackageName = "ShadeTube.Identity",
     [string]$Publisher = "CN=ShadeTube Developer Testing",
     [string]$PackageVersion = "0.15.0.0",
+    [string]$OutputDirectory = "build/identity-dev",
     [switch]$PackageOnly
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
+if ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
+    $identityOutDir = [System.IO.Path]::GetFullPath($OutputDirectory)
+}
+else {
+    $identityOutDir = [System.IO.Path]::GetFullPath((Join-Path $repoRoot $OutputDirectory))
+}
 if ([System.IO.Path]::IsPathRooted($AppDirectory)) {
     $appDir = [System.IO.Path]::GetFullPath($AppDirectory)
 }
@@ -38,7 +45,7 @@ if ($Action -eq "Uninstall") {
     if ((Test-Path $assetDir) -and @(Get-ChildItem $assetDir -Force).Count -eq 0) {
         Remove-Item $assetDir -Force
     }
-    $thumbFile = Join-Path $repoRoot "build/identity-dev/certificate-thumbprint.txt"
+    $thumbFile = Join-Path $identityOutDir "certificate-thumbprint.txt"
     if (Test-Path $thumbFile) {
         $thumb = (Get-Content $thumbFile -Raw).Trim()
         foreach ($store in @("My", "TrustedPeople", "Root")) {
@@ -77,7 +84,8 @@ $sdk = Get-ChildItem $sdkRoot -Directory | Where-Object { $_.Name -match '^\d+\.
     } | Select-Object -First 1
 if (-not $sdk) { throw "Windows SDK MakeAppx.exe and SignTool.exe were not found under '$sdkRoot'." }
 
-$outDir = Join-Path $repoRoot "build/identity-dev"
+$outDir = $identityOutDir
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $packageRoot = Join-Path $outDir "package"
 $assetsDir = Join-Path $outDir "assets"
 if (Test-Path $packageRoot) { Remove-Item $packageRoot -Recurse -Force }
