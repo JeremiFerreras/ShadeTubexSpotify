@@ -12,6 +12,7 @@ on:
       - "cmake/**"
       - "CMakeLists.txt"
       - "build.bat"
+      - "tools/windows/**"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
@@ -42,6 +43,16 @@ jobs:
       - name: Build ShadeTube and developer tests
         shell: cmd
         run: build.bat Release
+
+      - name: Validate sparse identity build and package
+        shell: pwsh
+        run: |
+          cmake -S . -B build/Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON -DST_SPARSE_PACKAGE_NAME=ShadeTube.Identity -DST_SPARSE_PACKAGE_PUBLISHER="CN=ShadeTube Developer Testing"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/Release --target ShadeTube
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/sparse-package-dev.ps1 -AppDirectory build/Release/bin -PackageOnly
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload test executables
         uses: actions/upload-artifact@v4
