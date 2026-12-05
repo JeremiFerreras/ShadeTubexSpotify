@@ -483,7 +483,7 @@ public:
         default:
             label_ = tr(L"Hoş geldin");
             hero_.set(tr(L"Müziğin,\nbir tık uzağında."));
-            sub_ = tr(L"Ses, Spotify Desktop uygulamasından çalınır. Kurulu değilse bu kurulum Spotify'ın resmi yükleyicisini indirip açar. İki uygulamada ayrı ayrı oturum açılır.");
+            sub_ = tr(L"Spotify Desktop plays audio. Setup installs it if missing. Sign in in both apps. Windows trusts ShadeTube for media controls on this account.");
             break;
         }
         subText_ = gfx::Text(sub_, type::bodyL.withSize(14), wrapOpts(3));
@@ -683,10 +683,10 @@ public:
         } else {
             steps_.push_back({tr(L"Paket doğrulanıyor"), Step::Verify});
             if (!m.existing.spotifyInstalled)
-                steps_.push_back({tr(L"Spotify Desktop indiriliyor ve kuruluyor"), Step::Spotify});
+                steps_.push_back({tr(L"Downloading and installing Spotify Desktop"), Step::Spotify});
             if (m.jobHadRunning) steps_.push_back({tr(L"Açık ShadeTube kapatılıyor"), Step::Close});
             steps_.push_back({tr(L"Dosyalar açılıyor ve yerleştiriliyor"), Step::Unpack});
-            steps_.push_back({tr(L"Kısayollar ve Windows kaydı"), Step::Register});
+            steps_.push_back({tr(L"Windows media controls and shortcuts"), Step::Register});
         }
         parts_ = percentParts();
     }
