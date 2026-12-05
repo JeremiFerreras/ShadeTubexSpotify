@@ -37,13 +37,13 @@ jobs:
   build:
     name: Build Windows x64 (Release)
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
       - name: Build ShadeTube, Setup and setup_test
         shell: pwsh
-        timeout-minutes: 40
+        timeout-minutes: 65
         env:
           CMAKE_EXTRA_ARGS: >-
             -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON
@@ -171,7 +171,7 @@ jobs:
                 )
                 try { if ($remaining.Count -gt 0) { $cleanupErrors.Add("Developer certificate remains in CurrentUser\\$storeName.") } }
                 finally { foreach ($match in $remaining) { $match.Dispose() } }
-              } catch { $cleanupErrors.Add("Certificate cleanup failed for CurrentUser\\$storeName: $($_.Exception.Message)") }
+              } catch { $cleanupErrors.Add("Certificate cleanup failed for CurrentUser\\${storeName}: $($_.Exception.Message)") }
               finally { $store.Close() }
             }
           }
