@@ -44,7 +44,8 @@ if ($PackageVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') {
     throw "PackageVersion must have four numeric components, for example 0.15.0.0."
 }
 
-$sdkRoot = Join-Path \${env:ProgramFiles(x86)} "Windows Kits/10/bin"
+$programFilesX86 = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)
+$sdkRoot = Join-Path $programFilesX86 "Windows Kits/10/bin"
 $sdk = Get-ChildItem $sdkRoot -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
     Sort-Object { [version]$_.Name } -Descending |
     Where-Object {
@@ -60,10 +61,23 @@ New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
 $manifestPath = Join-Path $packageRoot "AppxManifest.xml"
 $msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
 
-# The package has no Start-menu entry; these minimal PNGs satisfy the manifest schema.
-$pixel = [Convert]::FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQmAAAAAASUVORK5CYII=")
-foreach ($name in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png")) {
-    [System.IO.File]::WriteAllBytes((Join-Path $assetsDir $name), $pixel)
+# The package has no Start-menu entry, but its manifest still needs valid PNG asset files.
+Add-Type -AssemblyName System.Drawing
+foreach ($asset in @(
+    @{ Name = "StoreLogo.png"; Size = 50 },
+    @{ Name = "Square150x150Logo.png"; Size = 150 },
+    @{ Name = "Square44x44Logo.png"; Size = 44 }
+)) {
+    $bitmap = New-Object System.Drawing.Bitmap($asset.Size, $asset.Size)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.Clear([System.Drawing.Color]::Transparent)
+        $bitmap.Save((Join-Path $assetsDir $asset.Name), [System.Drawing.Imaging.ImageFormat]::Png)
+    }
+    finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
 }
 
 $manifest = @"
@@ -124,14 +138,14 @@ try {
 
     $makeAppx = Join-Path $sdk.FullName "x64/MakeAppx.exe"
     $signTool = Join-Path $sdk.FullName "x64/SignTool.exe"
-    $pack = Start-Process -FilePath $makeAppx -ArgumentList @("pack", "/o", "/d", $packageRoot, "/nv", "/p", $msixPath) -Wait -PassThru -NoNewWindow
-    if ($pack.ExitCode -ne 0) { throw "MakeAppx failed with exit code $($pack.ExitCode)." }
+    & $makeAppx pack /o /d $packageRoot /nv /p $msixPath
+    if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed with exit code $LASTEXITCODE." }
 
-    $sign = Start-Process -FilePath $signTool -ArgumentList @("sign", "/fd", "SHA256", "/f", $pfxPath, "/p", $pfxPasswordText, $msixPath) -Wait -PassThru -NoNewWindow
-    if ($sign.ExitCode -ne 0) { throw "SignTool signing failed with exit code $($sign.ExitCode)." }
+    & $signTool sign /fd SHA256 /f $pfxPath /p $pfxPasswordText $msixPath
+    if ($LASTEXITCODE -ne 0) { throw "SignTool signing failed with exit code $LASTEXITCODE." }
 
-    $verify = Start-Process -FilePath $signTool -ArgumentList @("verify", "/pa", "/v", $msixPath) -Wait -PassThru -NoNewWindow
-    if ($verify.ExitCode -ne 0) { throw "SignTool verification failed with exit code $($verify.ExitCode)." }
+    & $signTool verify /pa /v $msixPath
+    if ($LASTEXITCODE -ne 0) { throw "SignTool verification failed with exit code $LASTEXITCODE." }
 
     Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
     Write-Host "Developer package identity registered for: $appDir"
