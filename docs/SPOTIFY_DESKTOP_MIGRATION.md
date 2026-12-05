@@ -58,7 +58,7 @@ The second verification is not a duplicate of desktop playback authentication. I
 
 1. Spotify Desktop output and GSMTC session detection/control.
 2. Verify opening Spotify track URIs, play/pause/next/previous/seek, media metadata and track-end detection on Windows 10.
-3. Integrate the official Spotify installer into ShadeTubeSetup.exe, including detection, signed-installer verification, install progress and repair handling.
+3. The interactive ShadeTube setup downloads Spotify's official Windows installer only when Spotify Desktop is missing, verifies Authenticode and the Spotify AB publisher, then runs Spotify's own installer UI. Existing Spotify installations are left in place. Silent `/S` mode does not start an interactive third-party installer; Spotify must already be installed.
 4. Keep ShadeTube's WebView2 library authentication and make first-run authentication clear.
 5. Retire YouTube playback paths only after all Spotify playback cases and regressions are verified. Keep unrelated YouTube link/catalog features separate until their dependencies are understood.
 6. Evaluate process-loopback capture for visualizers and accurately label which DSP features are unavailable on external playback.
@@ -78,3 +78,9 @@ This remains a tracked, deferred requirement and is not part of the initial play
 - A Spotify-backed track does not call the YouTube resolver or prefetch path.
 - Missing Spotify, unavailable GSMTC, unsupported track IDs and timeouts result in explicit errors rather than silent fallback to YouTube.
 - Main branch remains untouched while this work is developed on Spotify-+-Shade-tube-+-no-ads.
+
+### Official Spotify Desktop setup
+
+The Windows installer downloads the direct executable exposed by Spotify's official Windows download page: https://download.scdn.co/SpotifySetup.exe. The file is checked with Windows Authenticode trust verification and its signing certificate must identify "Spotify AB" before it is launched. The installed Spotify.exe is checked against the same publisher before setup continues. No undocumented silent arguments are passed; Spotify's own installer may display its own UI. An existing Spotify Desktop installation is not replaced or removed. ShadeTube uninstall never uninstalls Spotify.
+
+The setup's /S mode remains genuinely silent: when Spotify is absent, it fails with an explicit message instead of unexpectedly opening Spotify's interactive installer. Developer setup tests set SHADETUBE_SETUP_SANDBOX; this explicitly suppresses all external Spotify installation side effects in the isolated test sandbox.
