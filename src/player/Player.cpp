@@ -19,6 +19,7 @@
 #include <cwctype>
 #include <fstream>
 #include <random>
+#include <string_view>
 
 namespace st::player {
 
@@ -40,6 +41,14 @@ uint64_t tickMs() {
 }
 constexpr int64_t kPrefetchWindowMs = 25'000;
 constexpr int64_t kAutoMixPrefetchWindowMs = 75'000;   // the next song is analysed for an AutoMix: earlier
+bool validSpotifyTrackUri(std::string_view uri) {
+    constexpr std::string_view prefix = "spotify:track:";
+    if (uri.size() != prefix.size() + 22 || uri.substr(0, prefix.size()) != prefix) return false;
+    const std::string_view id = uri.substr(prefix.size());
+    return std::all_of(id.begin(), id.end(), [](unsigned char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    });
+}
 } // namespace
 
 audio::EngineEvents Player::makeEvents() {
