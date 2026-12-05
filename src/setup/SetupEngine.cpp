@@ -128,6 +128,17 @@ bool setupSandboxActive() {
     return GetEnvironmentVariableW(L"SHADETUBE_SETUP_SANDBOX", value, static_cast<DWORD>(std::size(value))) > 0;
 }
 
+DWORD windowsBuildNumber() {
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof(version);
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return 0;
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    const auto rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
+    if (!rtlGetVersion || rtlGetVersion(&version) != 0) return 0;
+    return version.dwBuildNumber;
+}
+
 std::wstring certificateName(PCCERT_CONTEXT cert, LPCSTR oid) {
     const DWORD chars = CertGetNameStringW(cert, CERT_NAME_ATTR_TYPE, 0, const_cast<LPSTR>(oid), nullptr, 0);
     if (chars <= 1) return {};
@@ -390,6 +401,12 @@ Result run(const Plan& plan, std::string_view payloadData, const ProgressFn& pro
         report(Step::Verify, 0);
         if (payloadData.empty()) throw std::runtime_error(toUtf8(tr(L"Kurulum paketi bozuk. ShadeTube'u yeniden indir.")));
         const payload::Info info = payload::read(payloadData);   // the seal: nothing is trusted before it matches
+        const bool requiresSparseIdentity = std::any_of(info.files.begin(), info.files.end(),
+            [](const payload::File& file) { return file.name == "ShadeTube.Identity.msix"; });
+        if (requiresSparseIdentity && windowsBuildNumber() < 19041) {
+            throw std::runtime_error(
+                "This Spotify Desktop build requires Windows 10 version 2004 (build 19041) or later for media controls.");
+        }
         report(Step::Verify, 0.08f);
 
         const Existing before = detect();
