@@ -136,6 +136,7 @@ std::vector<Track> parseLbRecordings(const json& root, int limit);        // sit
 std::vector<Album> parseFreshReleases(const json& root, int limit);
 std::vector<Artist> parseSimilarArtists(const json& root, const std::string& selfId, int limit);
 // Spotify Track ID Lookup responses from ListenBrainz Labs. Returns distinct, valid 22-character base62 IDs only.
-std::vector<std::string> parseSpotifyTrackIds(const json& root);
+// Spotify track IDs linked directly to this recording by MusicBrainz URL relationships (free streaming / streaming).
+std::vector<std::string> parseSpotifyTrackIdsFromRecording(const json& recording);
 
 } // namespace st::mb::detail
