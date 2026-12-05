@@ -83,8 +83,8 @@ SongRelations songRelations(const std::string& title, const std::string& artist,
 // The artist's Spotify URI from its MusicBrainz URL relationships ("spotify:artist:<id>", "" = none linked): the
 // artist page's lookup (shared cache). Concerts of open-catalog artists (app/ArtistEvents). Throws ApiError.
 std::string spotifyArtistOf(const std::string& artistId, const CT& ct = {});
-// Resolve a MusicBrainz recording MBID to Spotify Desktop. Returns spotify:track:<id> only when Labs gives
-// exactly one distinct, syntactically valid Spotify track ID; no title-only guessing. Empty for invalid/ambiguous IDs.
+// Resolve a MusicBrainz recording MBID through its curated Spotify URL relationships (free streaming / streaming).
+// Returns spotify:track:<id> only when exactly one distinct valid track link exists; empty for invalid/ambiguous IDs.
 std::string spotifyTrackUriFromRecordingMbid(const std::string& recordingMbid, const CT& ct = {});
 // Announced release groups of these artists (MBIDs): one search per 15 artists ("(arid:A OR arid:B ...) AND
 // firstreleasedate:[<tomorrow> TO 2100-12-31]", cached like searches), each with its first release date; the caller
