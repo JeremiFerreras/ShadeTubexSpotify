@@ -41,10 +41,10 @@ if ($Action -eq "Uninstall") {
     $thumbFile = Join-Path $repoRoot "build/identity-dev/certificate-thumbprint.txt"
     if (Test-Path $thumbFile) {
         $thumb = (Get-Content $thumbFile -Raw).Trim()
-        $devCert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $thumb
-        if ($devCert) { Remove-Item ("Cert:\CurrentUser\My\" + $thumb) -Force }
-        $trustedCert = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $thumb
-        if ($trustedCert) { Remove-Item ("Cert:\CurrentUser\TrustedPeople\" + $thumb) -Force }
+        foreach ($store in @("My", "TrustedPeople", "Root")) {
+            $matchingCert = Get-ChildItem ("Cert:\CurrentUser\" + $store) | Where-Object Thumbprint -eq $thumb
+            if ($matchingCert) { Remove-Item ("Cert:\CurrentUser\" + $store + "\" + $thumb) -Force }
+        }
         Remove-Item $thumbFile -Force
     }
     if ($packages.Count -eq 0) { Write-Host "No package registration found for $PackageName." }
@@ -80,10 +80,9 @@ if (-not $sdk) { throw "Windows SDK MakeAppx.exe and SignTool.exe were not found
 $outDir = Join-Path $repoRoot "build/identity-dev"
 $packageRoot = Join-Path $outDir "package"
 $assetsDir = Join-Path $outDir "assets"
-$packageAssets = Join-Path $packageRoot "Assets"
 if (Test-Path $packageRoot) { Remove-Item $packageRoot -Recurse -Force }
 if (Test-Path $assetsDir) { Remove-Item $assetsDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $packageAssets, $assetsDir | Out-Null
+New-Item -ItemType Directory -Force -Path $packageRoot, $assetsDir | Out-Null
 $manifestPath = Join-Path $packageRoot "AppxManifest.xml"
 $msixPath = Join-Path $outDir "ShadeTube.Identity.msix"
 $thumbprintPath = Join-Path $outDir "certificate-thumbprint.txt"
@@ -107,8 +106,10 @@ foreach ($asset in @(
         $bitmap.Dispose()
     }
 }
-# The package-level Logo property is the one asset that must remain inside the sparse MSIX.
-Copy-Item (Join-Path $assetsDir "StoreLogo.png") -Destination $packageAssets -Force
+# Sparse packages resolve package and application logos from the external install location.
+# Keep the paths below identical to the relative paths declared in AppxManifest.xml.
+New-Item -ItemType Directory -Force -Path $externalAssets | Out-Null
+Copy-Item (Join-Path $assetsDir "*.png") -Destination $externalAssets -Force
 
 $manifest = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -122,7 +123,7 @@ $manifest = @"
   <Properties>
     <DisplayName>ShadeTube</DisplayName>
     <PublisherDisplayName>ShadeTube</PublisherDisplayName>
-    <Logo>Assets\StoreLogo.png</Logo>
+    <Logo>ShadeTubeIdentityAssets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
   <Resources>
@@ -156,12 +157,8 @@ if (-not $cert) {
     $cert = New-SelfSignedCertificate -Type Custom -Subject $Publisher -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -KeyExportPolicy Exportable -NotAfter (Get-Date).AddYears(2) -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3")
 }
 Set-Content -Path $thumbprintPath -Value $cert.Thumbprint -NoNewline
-$trusted = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint
-if (-not $trusted) {
-    $cerPath = Join-Path $outDir "ShadeTube.Developer.cer"
-    Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
-    Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
-}
+$cerPath = Join-Path $outDir "ShadeTube.Developer.cer"
+Export-Certificate -Cert $cert -FilePath $cerPath -Force | Out-Null
 
 $pfxPath = Join-Path $env:TEMP ("ShadeTube-dev-" + [guid]::NewGuid().ToString("N") + ".pfx")
 $pfxPasswordText = [guid]::NewGuid().ToString("N") + "A!"
@@ -178,25 +175,41 @@ try {
     & $signTool sign /fd SHA256 /f $pfxPath /p $pfxPasswordText $msixPath
     if ($LASTEXITCODE -ne 0) { throw "SignTool signing failed with exit code $LASTEXITCODE." }
 
-    & $signTool verify /pa /v $msixPath
-    if ($LASTEXITCODE -ne 0) { throw "SignTool verification failed with exit code $LASTEXITCODE." }
-
-    # Sparse-package visual assets are resolved from the external location, not from inside the .msix.
-    New-Item -ItemType Directory -Force -Path $externalAssets | Out-Null
-    Copy-Item (Join-Path $assetsDir "Square150x150Logo.png") -Destination $externalAssets -Force
-    Copy-Item (Join-Path $assetsDir "Square44x44Logo.png") -Destination $externalAssets -Force
+    # SignTool's Authenticode policy needs the self-signed developer certificate to be a temporary trust anchor.
+    # PackageOnly must not leave a certificate trusted in the runner's current-user stores.
+    $rootAdded = $false
+    try {
+        $rootCert = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint
+        if (-not $rootCert) {
+            Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+            $rootAdded = $true
+        }
+        & $signTool verify /pa /v $msixPath
+        if ($LASTEXITCODE -ne 0) { throw "SignTool verification failed with exit code $LASTEXITCODE." }
+    }
+    finally {
+        if ($rootAdded) {
+            $temporaryRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $cert.Thumbprint
+            if ($temporaryRoot) { Remove-Item ("Cert:\CurrentUser\Root\" + $cert.Thumbprint) -Force }
+        }
+    }
 
     if ($PackageOnly) {
         Write-Host "Sparse identity package built and signed: $msixPath"
-        Write-Host "Registration was skipped because -PackageOnly was specified."
+        Write-Host "Registration was skipped; temporary certificate trust has been removed."
     }
     else {
-        # A developer reinstall may reuse the same package version; unregister the previous test identity first.
+        # The developer identity is trusted only for this Windows user, never machine-wide.
+        $trustedCert = Get-ChildItem Cert:\CurrentUser\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint
+        if (-not $trustedCert) {
+            Import-Certificate -FilePath $cerPath -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
+        }
+        # A developer reinstall may reuse the same package version; update the existing registration.
         Get-AppxPackage -Name $PackageName | Remove-AppxPackage
-        Add-AppxPackage -Path $msixPath -ExternalLocation $appDir
+        Add-AppxPackage -Path $msixPath -ExternalLocation $appDir -ForceUpdateFromAnyVersion
         Write-Host "Developer package identity registered for: $appDir"
+        Write-Host "This self-signed identity is for local testing only; it is not suitable for distribution."
     }
-    Write-Host "This self-signed identity is for local testing only; it is not suitable for distribution."
 }
 finally {
     if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
