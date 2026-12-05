@@ -131,6 +131,52 @@ static void testTotp() {
     CHECK(totp(fallback.secret, 1700000000).size() == 6);
 }
 
+static void testYtmRecordingMatch() {
+    std::printf("YouTube Music -> Spotify strict recording match:\n");
+    Track source;
+    source.id = "yt:dQw4w9WgXcQ";
+    source.videoId = "dQw4w9WgXcQ";
+    source.name = "Example Song";
+    source.artists = {{"ytm:artist:one", "Example Artist"}};
+    source.album.name = "Example Album";
+    source.durationMs = 182000;
+
+    Track spotify;
+    spotify.id = "spotify:track:0123456789012345678901";
+    spotify.spotifyUri = spotify.id;
+    spotify.name = "example-song";
+    spotify.artists = {{"spotify:artist:one", "Example Artist"}};
+    spotify.album.name = "Example Album";
+    spotify.durationMs = 183500;
+    CHECK(Api::isStrongRecordingMatch(source, spotify)); // 1.5 s tolerance, punctuation and case are ignored
+
+    auto other = spotify;
+    other.durationMs = 183501;
+    CHECK(!Api::isStrongRecordingMatch(source, other));
+    other = spotify;
+    other.name = "Example Song - Remastered";
+    CHECK(!Api::isStrongRecordingMatch(source, other));
+    other = spotify;
+    other.artists.push_back({"spotify:artist:guest", "Guest Artist"});
+    CHECK(!Api::isStrongRecordingMatch(source, other));
+    other = spotify;
+    other.album.name = "Example Album (Remastered)";
+    CHECK(!Api::isStrongRecordingMatch(source, other));
+    other = spotify;
+    other.id = "spotify:track:not-a-valid-id";
+    CHECK(!Api::isStrongRecordingMatch(source, other));
+    other = spotify;
+    other.playable = false;
+    CHECK(!Api::isStrongRecordingMatch(source, other));
+
+    auto invalidSource = source;
+    invalidSource.videoId = "short";
+    CHECK(!Api::isStrongRecordingMatch(invalidSource, spotify));
+    invalidSource = source;
+    invalidSource.artists.clear();
+    CHECK(!Api::isStrongRecordingMatch(invalidSource, spotify));
+}
+
 static const char* kindName(CardItem::Kind k) {
     switch (k) {
     case CardItem::Kind::Track: return "track";
@@ -1598,6 +1644,7 @@ int main(int argc, char** argv) {
     const char* dumpPath = homeOnly && argc > 2 ? argv[2] : nullptr;
     testBase32();
     testTotp();
+    testYtmRecordingMatch();
     testHomeFixture();
     testBuddylistFixture();
     testReleasesFixtures();
