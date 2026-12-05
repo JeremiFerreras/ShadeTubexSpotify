@@ -170,6 +170,91 @@ bool testLocationsWithoutTestAppId() {
     return redirected && !appUserModelIdOverridden();
 }
 
+bool setupSandboxActive() { return !env(L"SHADETUBE_SETUP_SANDBOX").empty(); }
+
+std::wstring quoteWindowsArgument(std::wstring_view value) {
+    std::wstring result = L"\"";
+    size_t backslashes = 0;
+    for (const wchar_t ch : value) {
+        if (ch == L'\\') {
+            ++backslashes;
+        } else if (ch == L'"') {
+            result.append(backslashes * 2 + 1, L'\\');
+            result.push_back(ch);
+            backslashes = 0;
+        } else {
+            result.append(backslashes, L'\\');
+            result.push_back(ch);
+            backslashes = 0;
+        }
+    }
+    result.append(backslashes * 2, L'\\');
+    result.push_back(L'"');
+    return result;
+}
+
+// The same shared installer is used by ShadeTubeSetup.exe and by the app's
+// "Uninstall" entry. Keep sparse package identity lifecycle here so all routes
+// register/unregister Windows GSMTC capability consistently.
+void runSparseIdentityAction(const fs::path& appDir, const wchar_t* action) {
+    if (setupSandboxActive()) return;
+
+    const fs::path msix = appDir / L"ShadeTube.Identity.msix";
+    const fs::path certificate = appDir / L"ShadeTube.Developer.cer";
+    const fs::path script = appDir / L"register-sparse-package.ps1";
+    std::error_code ec;
+    const bool haveMsix = fs::is_regular_file(msix, ec);
+    ec.clear();
+    const bool haveCertificate = fs::is_regular_file(certificate, ec);
+    ec.clear();
+    const bool haveScript = fs::is_regular_file(script, ec);
+
+    // Default (unpackaged) builds deliberately keep the original installation flow.
+    if (!haveMsix && !haveCertificate && !haveScript) return;
+    if (!haveMsix || !haveCertificate || !haveScript)
+        throw std::runtime_error("ShadeTube's Windows media-control identity payload is incomplete.");
+
+    wchar_t systemDirectory[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        throw std::runtime_error("Could not locate Windows PowerShell for package identity registration.");
+
+    const fs::path powershell = fs::path(systemDirectory) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
+    if (!fs::is_regular_file(powershell, ec))
+        throw std::runtime_error("Windows PowerShell is required to register ShadeTube's media-control identity.");
+
+    std::wstring command = quoteWindowsArgument(powershell.wstring());
+    command += L" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ";
+    command += quoteWindowsArgument(script.wstring());
+    command += L" -Action ";
+    command += action;
+    command += L" -AppDirectory ";
+    command += quoteWindowsArgument(appDir.wstring());
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(powershell.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, appDir.c_str(), &startup, &process)) {
+        throw std::runtime_error(std::format("Could not start the Windows package identity helper (error {}).",
+                                             GetLastError()));
+    }
+    CloseHandle(process.hThread);
+    const DWORD wait = WaitForSingleObject(process.hProcess, 120000);
+    if (wait != WAIT_OBJECT_0) {
+        TerminateProcess(process.hProcess, 1);
+        CloseHandle(process.hProcess);
+        throw std::runtime_error("Timed out while registering ShadeTube's Windows media-control identity.");
+    }
+    DWORD exitCode = 1;
+    GetExitCodeProcess(process.hProcess, &exitCode);
+    CloseHandle(process.hProcess);
+    if (exitCode != 0)
+        throw std::runtime_error(std::format("Windows package identity helper failed (exit code {}).", exitCode));
+
+    ST_LOG_INFO("install", "sparse media-control identity {} for {}", action, toUtf8(appDir.wstring()));
+}
+
 std::wstring regString(HKEY key, const wchar_t* name) {
     DWORD bytes = 0;
     if (RegGetValueW(key, nullptr, name, RRF_RT_REG_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS || bytes < sizeof(wchar_t)) return {};
@@ -222,6 +307,7 @@ std::vector<fs::path> uninstallNow(bool removeUserData) {
     const Locations loc = locations();
     const auto installed = installedExe();
     const fs::path dir = installed ? installed->parent_path() : loc.dir;
+    runSparseIdentityAction(dir, L"Unregister");
     unregister();
     std::vector<fs::path> later;
     std::error_code ec;
@@ -673,11 +759,13 @@ void install(const fs::path& sourceExe, const InstallOptions& options) {
             }
         }
     }
-    for (const auto& f : options.extraFiles) {   // the licenses: replaced in place (nothing runs them)
+    for (const auto& f : options.extraFiles) {   // licenses and the sparse GSMTC identity: replaced in place
         if (!isOwnFile(f.filename())) continue;
         if (!CopyFileW(f.c_str(), (dir / f.filename()).c_str(), FALSE))
-            ST_LOG_WARN("install", "{} not copied: {}", toUtf8(f.filename().wstring()), toUtf8(winError(GetLastError())));
+            fail(i18n::format(tr(L"Dosya kurulum klasörüne kopyalanamadı ({}): {}."),
+                              {f.filename().wstring(), winError(GetLastError())}));
     }
+    runSparseIdentityAction(dir, L"Register");
     writeRegistration(exe);
     // Shortcuts: the ones asked for point at this exe; one of ours that is no longer wanted goes (a user's own
     // shortcut elsewhere is never touched).
