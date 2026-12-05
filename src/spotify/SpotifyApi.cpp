@@ -1215,19 +1215,22 @@ bool Api::isStrongRecordingMatch(const Track& source, const Track& candidate) {
     return recordingVersionMarkers(source) == recordingVersionMarkers(candidate);
 }
 
+std::string Api::selectUniqueYtmMatch(const Track& source, const SearchBatch& page) {
+    // The page is not a complete candidate set when another page exists, so it cannot prove uniqueness.
+    if (page.hasMore()) return {};
+    std::unordered_set<std::string> matches;
+    for (const auto& candidate : page.results.tracks)
+        if (isStrongRecordingMatch(source, candidate)) matches.insert(candidate.id);
+    return matches.size() == 1 ? *matches.begin() : std::string();
+}
+
 std::string Api::resolveYtmTrack(const Track& source, const CT& ct) {
     if (!hasCredentials() || source.id != "yt:" + source.videoId || !validYtmVideoId(source.videoId)) return {};
     const std::string queryText = source.name + " " + source.artistLine();
     if (source.name.empty() || source.artists.empty() || source.durationMs <= 0) return {};
 
-    // Refuse a result when Spotify says there are more pages: uniqueness cannot be established from a partial page.
     const SearchBatch page = searchMore(SearchKind::Tracks, queryText, 0, 50, ct);
-    if (page.hasMore()) return {};
-
-    std::unordered_set<std::string> matches;
-    for (const auto& candidate : page.results.tracks)
-        if (isStrongRecordingMatch(source, candidate)) matches.insert(candidate.id);
-    return matches.size() == 1 ? *matches.begin() : std::string();
+    return selectUniqueYtmMatch(source, page);
 }
 
 // ---- Podcasts (shows) --------------------------------------------------------------------------------------------
