@@ -35,11 +35,40 @@ concurrency:
 
 jobs:
   build:
-    name: Build Windows x64 (Release, fast link)
+    name: Build Windows x64 (Release, LLD + cached compilation)
     runs-on: windows-2022
     timeout-minutes: 150
+    env:
+      SCCACHE_GHA_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up MSVC compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Add LLVM linker to PATH
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $candidateDirs = [System.Collections.Generic.List[string]]::new()
+          $candidateDirs.Add((Join-Path $env:ProgramFiles "LLVM\bin"))
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset -property installationPath
+            if ($LASTEXITCODE -eq 0 -and $vsPath) {
+              $candidateDirs.Add((Join-Path $vsPath "VC\Tools\Llvm\bin"))
+            }
+          }
+
+          $lldDir = $candidateDirs | Where-Object { Test-Path (Join-Path $_ "lld-link.exe") } | Select-Object -First 1
+          if (-not $lldDir) { throw "LLVM is installed on this runner, but lld-link.exe was not found." }
+          $lld = Join-Path $lldDir "lld-link.exe"
+          & $lld --version
+          if ($LASTEXITCODE -ne 0) { throw "lld-link.exe failed its version check." }
+          Add-Content -Path $env:GITHUB_PATH -Value $lldDir
+
+          cmake --version
 
       - name: Build ShadeTube, Setup and setup_test
         shell: pwsh
@@ -50,6 +79,9 @@ jobs:
             -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity
             -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
             -DST_ENABLE_LTO=OFF
+            -DST_USE_LLD=ON
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
         run: |
           cmd /c 'build.bat Release setup_test'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -121,6 +153,14 @@ jobs:
         run: |
           & "build/Release/tests/setup/setup_test.exe"
           if ($LASTEXITCODE -ne 0) { throw "ShadeTube full setup sandbox tests failed (exit $LASTEXITCODE)." }
+
+      - name: Report compiler cache statistics
+        if: always()
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          sccache --show-stats
+          if ($LASTEXITCODE -ne 0) { Write-Warning "Could not read sccache statistics." }
 
       - name: Remove sparse identity and developer certificates
         if: always()
