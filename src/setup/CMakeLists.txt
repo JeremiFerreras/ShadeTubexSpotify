@@ -13,6 +13,46 @@ target_link_libraries(st_setup_core PUBLIC st_install PRIVATE cabinet bcrypt cry
 add_executable(setup_pack Pack.cpp)
 target_link_libraries(setup_pack PRIVATE st_setup_core version)
 
+# A build configured with package identity carries the sparse MSIX and its public certificate in
+# ShadeTubeSetup.exe. The private signing key is generated locally by the developer helper and is
+# never packed into the application or setup.
+set(_identity_payload_args)
+set(_identity_payload_deps)
+if(WIN32 AND ST_ENABLE_SPARSE_PACKAGE_IDENTITY)
+    find_program(ST_WINDOWS_POWERSHELL NAMES powershell.exe powershell REQUIRED)
+    set(_identity_dir "${CMAKE_CURRENT_BINARY_DIR}/identity")
+    set(_identity_msix "${_identity_dir}/ShadeTube.Identity.msix")
+    set(_identity_cer "${_identity_dir}/ShadeTube.Developer.cer")
+    set(_identity_helper "${CMAKE_SOURCE_DIR}/tools/windows/sparse-package-dev.ps1")
+    set(_identity_register_script "${CMAKE_SOURCE_DIR}/tools/windows/register-sparse-package.ps1")
+
+    add_custom_command(
+        OUTPUT "${_identity_msix}" "${_identity_cer}"
+        COMMAND "${ST_WINDOWS_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass
+                -File "${_identity_helper}"
+                -AppDirectory "$<TARGET_FILE_DIR:ShadeTube>"
+                -PackageName "${ST_SPARSE_PACKAGE_NAME}"
+                -Publisher "${ST_SPARSE_PACKAGE_PUBLISHER}"
+                -PackageVersion "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_VERSION_PATCH}.0"
+                -OutputDirectory "${_identity_dir}"
+                -PackageOnly
+        DEPENDS ShadeTube "${_identity_helper}"
+        COMMENT "Building the sparse Windows media-control identity package"
+        VERBATIM
+    )
+    add_custom_target(ShadeTubeIdentityPackage DEPENDS "${_identity_msix}" "${_identity_cer}")
+    add_dependencies(setup_pack ShadeTubeIdentityPackage)
+
+    list(APPEND _identity_payload_args
+        "ShadeTube.Identity.msix=${_identity_msix}"
+        "ShadeTube.Developer.cer=${_identity_cer}"
+        "register-sparse-package.ps1=${_identity_register_script}"
+    )
+    list(APPEND _identity_payload_deps
+        "${_identity_msix}" "${_identity_cer}" "${_identity_register_script}"
+    )
+endif()
+
 # ---- The payload: ShadeTube.exe of this build tree and the licenses that travel with it ----------------------------
 # LZMS (Windows' best ratio, fast to unpack) for release builds; XPRESS_HUFF keeps Debug builds quick to pack.
 set(_payload ${CMAKE_CURRENT_BINARY_DIR}/payload.bin)
@@ -22,7 +62,8 @@ add_custom_command(OUTPUT ${_payload}
             LICENSE.txt=${CMAKE_SOURCE_DIR}/LICENSE
             THIRD_PARTY_NOTICES.md=${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md
             OFL.txt=${CMAKE_SOURCE_DIR}/assets/fonts/OFL.txt
-    DEPENDS setup_pack ShadeTube ${CMAKE_SOURCE_DIR}/LICENSE ${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md
+            ${_identity_payload_args}
+    DEPENDS setup_pack ShadeTube ${_identity_payload_deps} ${CMAKE_SOURCE_DIR}/LICENSE ${CMAKE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md
             ${CMAKE_SOURCE_DIR}/assets/fonts/OFL.txt
     COMMENT "Packing ShadeTube.exe into the setup's payload"
     VERBATIM)
