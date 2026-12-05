@@ -31,10 +31,15 @@ their SHA-256 in each CMakeLists.txt) build as static C libraries.
 
 ```bat
 build.bat Debug                         :: configure (Ninja) + build everything -> build\Debug\bin\ShadeTube.exe
-build.bat Release                       :: /O2 /GL /LTCG -> build\Release\bin\ShadeTube.exe
+build.bat Release                       :: /O2 /GL /LTCG -> build\Release\bin\ShadeTube.exe (distribution build)
+set "CMAKE_EXTRA_ARGS=-DST_ENABLE_LTO=OFF"
+build.bat Release "" build\ReleaseFast :: /O2 + /OPT:REF + /OPT:ICF, without the slow whole-program link
+set CMAKE_EXTRA_ARGS=
 build.bat Debug st_audio                :: build one target
 build.bat Debug ShadeTube build\other   :: use a separate build folder
 ```
+
+For iterative Windows builds, `ST_ENABLE_LTO=OFF` keeps the normal Release `/O2`, `/Gy`, `/Gw`, `/OPT:REF` and `/OPT:ICF` optimisations while skipping only MSVC whole-program `/GL` + `/LTCG`, which is the expensive final-link step. The example above uses a separate `build\\ReleaseFast` directory so it cannot change the cached settings of the distribution `build\\Release` tree. LTO remains **ON by default** for the distribution build.
 
 The Windows Spotify Desktop output requires the sparse MSIX package identity used by GSMTC. On Windows,
 `ST_ENABLE_SPARSE_PACKAGE_IDENTITY` is **ON by default** and CMake rejects an explicit `OFF`. `build.bat` injects
