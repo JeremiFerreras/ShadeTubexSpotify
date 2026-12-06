@@ -6,7 +6,6 @@
 #include "app/PageWidgets.h"
 #include "app/Pages.h"
 #include "app/Scrobbler.h"
-#include "app/YtmHistory.h"
 #include "app/SettingsCards.h"
 #include "app/SettingsWidgets.h"
 #ifndef _WIN32
@@ -28,7 +27,6 @@
 #include "ui/Popups.h"
 #include "ui/TextBox.h"
 #include "ui/Window.h"
-#include "ytmusic/YtMusic.h"
 
 #ifdef _WIN32
 #include <shellapi.h>
@@ -163,13 +161,6 @@ public:
         // The page takes over the Scrobbler's single change slot while it is alive (connect / disconnect).
         if (auto* sc = ctx().scrobbler)
             sc->onChanged = [this, ref = life_.ref()] {
-                Dispatcher::post([this, ref] {
-                    if (!ref.expired()) build();
-                });
-            };
-        // ... and the YouTube Music history's (connected, refused, a play added).
-        if (auto* yh = ctx().ytmHistory)
-            yh->onChanged = [this, ref = life_.ref()] {
                 Dispatcher::post([this, ref] {
                     if (!ref.expired()) build();
                 });
@@ -643,7 +634,7 @@ private:
             open->onClick = [] { openPath(paths::appData().wstring()); };
 
             const auto images = folderSize(paths::imageCacheDir());
-            const auto catalogCache = folderSize(paths::cacheDir() / L"mb") + ytm::diskCacheBytes();   // + YouTube Music's pages
+            const auto catalogCache = folderSize(paths::cacheDir() / L"mb");
             const auto memory = gfx::ImageCache::get().memoryBytes();
             // Three sizes: "Kapaklar 12,3 MB, katalog 1,5 MB. Bellekte 30,1 MB görsel." (disk: covers, catalog; RAM)
             auto* row2 = c->add<SettingRow>(tr(L"Önbellek"),
@@ -671,8 +662,6 @@ private:
                 std::error_code ec;
                 for (const auto& e : std::filesystem::directory_iterator(paths::imageCacheDir(), ec)) std::filesystem::remove(e.path(), ec);
                 gfx::ImageCache::get().clear();
-                ytm::clearDiskCache();   // YouTube Music's saved pages go with the covers
-                ytm::clearCache();
                 toast(tr(L"Görsel önbelleği temizlendi"));
                 Dispatcher::post([this, ref = life_.ref()] {
                     if (!ref.expired()) build();
@@ -939,8 +928,6 @@ private:
                 tok->onSubmit = [submit](const std::wstring&) { submit(); };
             }
         }
-
-        buildYtmHistoryRows(c, rebuilder());   // the YouTube Music history (app/YtmHistoryUi.cpp)
 
         settingsSubheading(c, L"Discord");
         toggle(c, tr(L"Discord'da göster"),
