@@ -25,9 +25,7 @@ class Router;
 class Smtc;
 
 struct LaunchOptions {
-    bool preview = false;          // --preview: open the shell without a Spotify session (UI checks)
     bool login = false;            // --login: open the Spotify WebView2 login window immediately (dev check)
-    std::string previewPlay;       // --play "Artist - Title": resolve + play through the real pipeline
     std::string download;          // --download "Artist - Title": queue a real download (dev check)
     std::wstring openLink;         // --open-link <url>: open a pasted link after startup (app/LinkOpener, dev check)
     std::string playEpisode;       // --play-episode <feed URL>[#n][@sec]: podcast episode n (0 = newest), seek to sec
