@@ -16,9 +16,9 @@ The application does not replace Spotify's decoder or fetch its audio stream. Sp
 
 ## Not part of the Spotify-only target
 
-The Spotify Desktop output does not support local-file playback, downloads, third-party audio streams, Cast outputs, SponsorBlock, music-video playback, stream-quality selection, audio DSP, crossfade or AutoMix. These features must not be presented as active Spotify controls. A process-specific visualizer is also excluded from release pending platform and policy clearance.
+The Spotify Desktop output does not support local-file playback, downloads, third-party audio streams, Cast outputs, SponsorBlock, music-video playback, stream-quality selection, audio DSP, crossfade or AutoMix. These must not be presented as active Spotify controls. The Windows process-specific visualizer is restored for experimental local testing; it captures only Spotify's process tree and requires Windows 10 build 20348 or later. It is not approved for public release without the required Spotify policy review.
 
-ShadeTube does not remove Spotify advertisements, patch the Spotify client, or bypass account restrictions. Ads and playback entitlements remain controlled by Spotify and the user's plan.
+ShadeTube does not remove Spotify advertisements or bypass account restrictions. Windows Playback settings link to the official SpotX guide as an optional, user-operated external patch. ShadeTube never downloads, runs or applies SpotX automatically. Spotify ads and playback entitlements otherwise remain controlled by Spotify and the user's plan.
 
 ## Build and development
 

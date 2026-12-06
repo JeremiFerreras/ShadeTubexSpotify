@@ -13,6 +13,7 @@
 #include <ksmedia.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
+#include <wrl/ftm.h>
 #include <wrl/implements.h>
 
 #include <winrt/base.h>
@@ -267,7 +268,7 @@ std::string mediaKey(const std::string& title, const std::string& artist, const 
 
 class ProcessLoopbackActivation final
     : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-                                          IActivateAudioInterfaceCompletionHandler> {
+                                          Microsoft::WRL::FtmBase, IActivateAudioInterfaceCompletionHandler> {
 public:
     HRESULT RuntimeClassInitialize() noexcept {
         event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -407,12 +408,13 @@ HRESULT activateSpotifyProcessLoopback(DWORD processId, ComPtr<IAudioClient>& cl
     activation.blob.cbSize = sizeof(params);
     activation.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
 
-    auto handler = Microsoft::WRL::Make<ProcessLoopbackActivation>();
-    if (!handler) return E_OUTOFMEMORY;
+    ComPtr<ProcessLoopbackActivation> handler;
+    HRESULT hr = Microsoft::WRL::MakeAndInitialize<ProcessLoopbackActivation>(&handler);
+    if (FAILED(hr) || !handler) return FAILED(hr) ? hr : E_OUTOFMEMORY;
 
     ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
-    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
-                                              &activation, handler.Get(), &operation);
+    hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+                                     &activation, handler.Get(), &operation);
     if (FAILED(hr)) return hr;
     return handler->wait(client);
 }
@@ -676,8 +678,12 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
         {
             std::lock_guard lock(mutex_);
             if (request_ && request_->generation == request.generation) request_.reset();
+            tag_.store(0, std::memory_order_release);
+            playing_.store(false, std::memory_order_relaxed);
+            positionBaseMs_.store(0, std::memory_order_relaxed);
+            durationMs_.store(0, std::memory_order_relaxed);
+            positionAt_ = std::chrono::steady_clock::now();
         }
-        tag_.store(0, std::memory_order_release);
         emitError(source.tag, "Spotify Desktop could not open the track URI. Check that the official Spotify app is installed.");
         return;
     }
@@ -705,10 +711,11 @@ void SpotifyDesktopOutput::play() { enqueue({CommandType::Play, 0}); }
 void SpotifyDesktopOutput::pause() { enqueue({CommandType::Pause, 0}); }
 
 void SpotifyDesktopOutput::stop() {
-    const uint64_t oldTag = tag_.exchange(0, std::memory_order_acq_rel);
+    uint64_t oldTag = 0;
     {
         std::lock_guard lock(mutex_);
-        // Keep the position, its timestamp and playing flag as one coherent snapshot for the lyrics clock.
+        oldTag = tag_.exchange(0, std::memory_order_acq_rel);
+        // Keep the tag, position, timestamp, duration and playing flag on one coherent clock snapshot.
         playing_.store(false, std::memory_order_relaxed);
         positionBaseMs_.store(0, std::memory_order_relaxed);
         positionAt_ = std::chrono::steady_clock::now();
@@ -757,6 +764,7 @@ int64_t SpotifyDesktopOutput::positionMs() const {
 }
 
 int64_t SpotifyDesktopOutput::durationMs() const {
+    std::lock_guard lock(mutex_);
     return durationMs_.load(std::memory_order_relaxed);
 }
 
@@ -935,10 +943,25 @@ void SpotifyDesktopOutput::setVisualizerCaptureEnabled(bool enabled) {
 
 audio::AudioEngine::Clock SpotifyDesktopOutput::clock() const {
     audio::AudioEngine::Clock result;
-    result.tag = currentTag();
-    result.posMs = static_cast<double>(positionMs());
+    std::lock_guard lock(mutex_);
+
+    // Read every part of the clock from the same GSMTC poll. Otherwise the player bar / lyrics
+    // can pair the new position with the previous poll's playing flag or track tag.
+    const auto now = std::chrono::steady_clock::now();
+    const bool isPlaying = playing_.load(std::memory_order_relaxed);
+    int64_t position = positionBaseMs_.load(std::memory_order_relaxed);
+    if (isPlaying) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - positionAt_).count();
+        position += std::max<int64_t>(0, elapsed);
+    }
+
+    const int64_t duration = durationMs_.load(std::memory_order_relaxed);
+    if (duration > 0) position = std::min(position, duration);
+    result.tag = tag_.load(std::memory_order_acquire);
+    result.posMs = static_cast<double>(std::max<int64_t>(0, position));
     result.atMs = audio::AudioEngine::qpcNowMs();
-    result.rate = playing_.load(std::memory_order_relaxed) ? 1.0 : 0.0;
+    result.rate = isPlaying ? 1.0 : 0.0;
     return result;
 }
 
@@ -1240,10 +1263,11 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                             positionAnchorAt - timelineSampleAt).count();
                         publishedPosition += std::max<int64_t>(0, sampleAge);
                     }
-                    durationMs_.store(duration > 0 ? duration : request->durationMs, std::memory_order_relaxed);
                     {
                         std::lock_guard lock(mutex_);
                         positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                        durationMs_.store(duration > 0 ? duration : request->durationMs,
+                                          std::memory_order_relaxed);
                         positionAt_ = positionAnchorAt;
                         playing_.store(isPlaying, std::memory_order_relaxed);
                     }

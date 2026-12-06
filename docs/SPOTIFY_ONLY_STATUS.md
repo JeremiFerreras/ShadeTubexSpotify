@@ -27,7 +27,7 @@ The current Spotify output accepts **Spotify track URIs only** (`spotify:track:<
 | Window hiding | Dedicated worker hides Spotify top-level windows independently of potentially blocking GSMTC calls | Implemented in the working branch; requires real Windows test | Keep |
 | Lyrics clock | GSMTC timeline sample age is anchored to a steady clock; stop/position snapshot is synchronized | Code ported from PR #8; CI and real playback test still required | Keep provisionally; policy review required for synchronized display |
 | Stable app branding | App, taskbar and tray icons use the product logo color rather than album art | Code ported from PR #7 | Keep |
-| Spotify process-loopback visualizer | PR #9 uses process-filtered WASAPI loopback, not the system-wide render mix | Code exists; no final build/runtime validation; Microsoft documents a Windows 10 build 20348+ requirement for the API | Retire from Spotify mode unless Spotify gives written policy approval |
+| Spotify process-loopback visualizer | Windows now compiles the full visualizer; Spotify process tree is captured through process-filtered WASAPI loopback, not the system-wide render mix | COM callback initialization fixed; offline Player waveform contract added; Windows CI and real-client runtime test still required; Windows 10 build 20348+ | Enable for experimental local testing only; do not ship without Spotify policy approval |
 | Catalog, library, playlists, artist and album pages | Existing `SpotifyApi` uses internal web-player Pathfinder and `spclient` endpoints plus an `sp_dc`-based session | Works only while undocumented web-player internals continue to accept the requests; this is not the supported public Web API | Replace with official OAuth/Web API where supported; otherwise remove |
 | MusicBrainz-to-Spotify mapping | A direct curated MusicBrainz recording-to-Spotify relationship can supply a Spotify track URI | Code exists; only unique direct relationships are accepted; live account playback still required | Keep only as a resolver, not as an alternate music catalogue |
 | YouTube Music catalogue and resolver | `src/ytmusic`, its fixtures, `YtmHistory`, settings wiring and the Spotify-side YTM resolver have been deleted from this branch | Removed from the active source/build tree; a few legacy video-mode fixtures still identify old music-video test cases | Keep removed; delete remaining video-mode fixtures with Video Mode |
@@ -40,7 +40,7 @@ The current Spotify output accepts **Spotify track URIs only** (`spotify:track:<
 | Podcast episodes | The current output rejects `spotify:episode:` and requires `spotify:track:` | Not implemented for Spotify Desktop | Remove for now; only restore after URI, GSMTC and queue tests |
 | Internet radio / live streams | Uses direct stream or radio sources outside Spotify Desktop | Not supported by the current Spotify-only output | Remove from this target |
 | Cast to devices | Cast output requires a separate stream source | Incompatible with the Spotify-only output path | Remove from this target |
-| Ad removal | Spotify Desktop remains responsible for the user's plan and ad playback | ShadeTube cannot safely or reliably remove Spotify ads | Remove all ad-free claims and client patching |
+| Ad removal | Spotify Desktop remains responsible for the user's plan and ad playback | No built-in ad removal; Windows settings link to the official SpotX guide as a manual, external option | Keep the hand-off only; never bundle, download or execute the patcher |
 | Listen-together, presence and external scrobbling | These share or derive playback information with external services | Requires a separate Spotify-policy and privacy review | Disable until approved |
 
 ## Current verification limits
@@ -49,7 +49,7 @@ The current Spotify output accepts **Spotify track URIs only** (`spotify:track:<
 - The latest checked CI run for the previous snapshot failed in `main.cpp` argument parsing and the Spotify URI resolver's missing return path. Those two compile errors were corrected on the branch; a newer Windows CI run is in progress, so the fixed snapshot is not yet verified.
 - No build has been run on the user's PC from this branch.
 - No real-client test has verified opening, pausing, seeking, resuming, skipping, natural end, app restart or Spotify update behavior.
-- The process-loopback visualizer is not accepted as a supported feature merely because source code exists. It has not passed final CI/runtime validation and must not be shipped unless the policy issue is resolved.
+- The process-loopback visualizer now has its real Windows UI source selected by CMake and its COM activation callback initialized correctly. The offline fake-output test covers Player waveform forwarding, not live process capture. A Windows build and a real Spotify Desktop session test are still required; do not ship the visualizer without resolving the Spotify policy issue.
 - The sparse MSIX identity currently uses a developer certificate. That is suitable for controlled testing only; a production release requires a trusted publisher certificate and matching identity.
 
 ## Spotify platform and policy gates
@@ -71,7 +71,7 @@ Official references:
 
 1. Complete the compile cleanup and keep the Windows CI run green.
 2. Remove downloads, local-file playback, SponsorBlock and video mode from the Windows product, then remove the now-unused YouTube/streaming dependencies from Player, App, CMake and tests.
-3. Remove or disable the Spotify audio visualizer and synchronized visual features unless Spotify provides written policy clearance.
+3. Validate the experimental Spotify process-loopback visualizer on Windows; keep it out of public releases unless Spotify provides written policy clearance.
 4. Remove the audio-engine DSP settings (EQ, loudness normalization, crossfade, AutoMix and speed controls) from the Spotify Desktop UI because they do not affect Spotify's separate output.
 5. Replace private Spotify web-player requests with official OAuth and supported Web API calls. Remove catalog features that have no supported endpoint.
 6. Extend the Spotify Desktop output to native Spotify episode URIs only after URI validation, GSMTC metadata matching, seek and queue regression tests pass.
