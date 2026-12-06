@@ -248,7 +248,9 @@ inline void initFeatures() {
     initShareFeatures();
     initSongNotifications();
     initBlends();
+#ifndef _WIN32
     initSongRecognition();
+#endif
     initRuleLists();
     initHomeLayout();
     initAudioFocus();
