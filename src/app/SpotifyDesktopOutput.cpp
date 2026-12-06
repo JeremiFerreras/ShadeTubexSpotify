@@ -812,13 +812,15 @@ void SpotifyDesktopOutput::setLoopbackCaptureActive(bool enabled) {
 
 void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
     const DWORD build = windowsBuildNumber();
-    // Microsoft documents process-loopback activation as requiring Windows build 20348 or later.
-    // Fail clearly instead of retrying an API the installed OS cannot provide.
-    if (build == 0 || build < 20348) {
-        ST_LOG_ERROR("visualizer", "Spotify process-loopback requires Windows build 20348 or later; "
-                                   "detected build {}. No system-wide audio fallback will be used.",
-                     build);
-        return;
+    // Microsoft documents process-loopback as requiring build 20348+, but the official sample
+    // has also been reported working on Windows 10 22H2 (19045). Warn, then test activation
+    // and trust the actual HRESULT rather than rejecting a possibly backported implementation.
+    if (build == 0) {
+        ST_LOG_WARN("visualizer", "Could not determine Windows build before process-loopback activation");
+    } else if (build < 20348) {
+        ST_LOG_WARN("visualizer", "Windows build {} is below the documented process-loopback minimum 20348; "
+                                  "attempting activation anyway because support may be backported",
+                    build);
     }
 
     const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
