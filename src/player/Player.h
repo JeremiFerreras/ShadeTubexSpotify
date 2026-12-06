@@ -341,6 +341,7 @@ private:
     bool followPrepared();
     void onEngineError(audio::ErrorKind kind, const std::string& message, uint64_t tag);
     void onEngineTitle(const std::string& title, uint64_t tag);
+    void onRemoteTrackChanged(const Track& track, uint64_t tag);
     void clearLiveTitle();
     void advance(bool userInitiated);
     bool skipped(int orderIndex) const;
