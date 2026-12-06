@@ -5,6 +5,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlwapi.h>
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <tlhelp32.h>
@@ -20,6 +21,8 @@
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+
+#pragma comment(lib, "shlwapi.lib")
 
 namespace st::app {
 
@@ -78,6 +81,100 @@ std::unordered_set<DWORD> spotifyProcessIds() {
     }
     CloseHandle(snapshot);
     return ids;
+}
+
+bool isSpotifyExecutable(const std::wstring& path) {
+    if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    const size_t slash = path.find_last_of(L"\\/");
+    const std::wstring leaf = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    return _wcsicmp(leaf.c_str(), L"Spotify.exe") == 0;
+}
+
+std::wstring environmentPath(const wchar_t* variable) {
+    wchar_t value[32768]{};
+    const DWORD length = GetEnvironmentVariableW(variable, value, static_cast<DWORD>(_countof(value)));
+    if (length == 0 || length >= _countof(value)) return {};
+    return value;
+}
+
+// Resolve the executable behind the spotify: protocol first. This works with the normal desktop
+// installer and, when Windows exposes its executable, the Store installation. Known install paths
+// are fallbacks; URI activation remains available for installations that do not expose a path.
+std::wstring spotifyExecutablePath() {
+    wchar_t associatedExe[32768]{};
+    DWORD associatedChars = static_cast<DWORD>(_countof(associatedExe));
+    const HRESULT association = AssocQueryStringW(
+        ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, L"spotify", nullptr,
+        associatedExe, &associatedChars);
+    if (SUCCEEDED(association)) {
+        std::wstring path = associatedExe;
+        if (isSpotifyExecutable(path)) return path;
+    }
+
+    const std::wstring appData = environmentPath(L"APPDATA");
+    const std::wstring localAppData = environmentPath(L"LOCALAPPDATA");
+    const std::wstring programFiles = environmentPath(L"ProgramFiles");
+    const std::wstring programFilesX86 = environmentPath(L"ProgramFiles(x86)");
+    const std::wstring candidates[] = {
+        appData.empty() ? L"" : appData + L"\\Spotify\\Spotify.exe",
+        localAppData.empty() ? L"" : localAppData + L"\\Programs\\Spotify\\Spotify.exe",
+        localAppData.empty() ? L"" : localAppData + L"\\Spotify\\Spotify.exe",
+        programFiles.empty() ? L"" : programFiles + L"\\Spotify\\Spotify.exe",
+        programFilesX86.empty() ? L"" : programFilesX86 + L"\\Spotify\\Spotify.exe"
+    };
+    for (const auto& candidate : candidates) {
+        if (isSpotifyExecutable(candidate)) return candidate;
+    }
+    return {};
+}
+
+bool launchSpotifyMinimized() {
+    const std::wstring executable = spotifyExecutablePath();
+    if (executable.empty()) return false;
+
+    // Spotify's Windows client supports --minimized. STARTF_USESHOWWINDOW/SW_HIDE is an
+    // additional guard; the window is hidden again after it is created (see hideSpotifyWindows).
+    std::wstring commandLine = L"\"" + executable + L"\" --minimized";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION process{};
+    if (CreateProcessW(executable.c_str(), commandLine.data(), nullptr, nullptr, FALSE,
+                       CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr, &startup, &process)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return true;
+    }
+
+    const HINSTANCE result = ShellExecuteW(nullptr, L"open", executable.c_str(),
+                                            L"--minimized", nullptr, SW_HIDE);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+struct HideSpotifyWindowsContext {
+    const std::unordered_set<DWORD>* processIds = nullptr;
+};
+
+BOOL CALLBACK hideSpotifyWindowProc(HWND window, LPARAM parameter) {
+    const auto* context = reinterpret_cast<const HideSpotifyWindowsContext*>(parameter);
+    if (!context || !context->processIds || !IsWindowVisible(window)) return TRUE;
+
+    DWORD processId = 0;
+    GetWindowThreadProcessId(window, &processId);
+    if (context->processIds->find(processId) != context->processIds->end()) {
+        // Hiding the top-level Spotify window leaves its audio and GSMTC session running.
+        // ShowWindowAsync avoids blocking ShadeTube's media-session worker on Spotify's UI thread.
+        ShowWindowAsync(window, SW_HIDE);
+    }
+    return TRUE;
+}
+
+void hideSpotifyWindows() {
+    const auto processIds = spotifyProcessIds();
+    if (processIds.empty()) return;
+    const HideSpotifyWindowsContext context{&processIds};
+    EnumWindows(hideSpotifyWindowProc, reinterpret_cast<LPARAM>(&context));
 }
 
 // Spotify is a separate process. Apply the player's volume to Spotify's Windows audio
@@ -229,6 +326,9 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
     }
 
     emitState(audio::State::Loading, source.tag);
+    // URI activation may restore the already-running Spotify window even when ShellExecute is
+    // passed SW_HIDE. Keep hiding its top-level window for a short hand-off window after activation.
+    hideWindowsUntilMs_.store(GetTickCount64() + 12'000, std::memory_order_release);
     const std::wstring targetUri = toWide(uri);
     const HINSTANCE result = ShellExecuteW(nullptr, L"open", targetUri.c_str(), nullptr, nullptr, SW_HIDE);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
@@ -331,6 +431,20 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         return;
     }
 
+    // ShadeTube owns the visible UI; start the official Spotify client once in the background.
+    // If this install does not expose a direct executable path (some Store configurations), URI
+    // activation on the first Play request remains the fallback.
+    if (spotifyProcessIds().empty()) {
+        if (launchSpotifyMinimized()) {
+            ST_LOG_INFO("spotify-desktop", "started Spotify in minimized background mode");
+        } else {
+            ST_LOG_INFO("spotify-desktop", "Spotify executable path unavailable; will use URI activation on first track");
+        }
+    } else {
+        ST_LOG_INFO("spotify-desktop", "reusing the existing Spotify process");
+    }
+    hideWindowsUntilMs_.store(GetTickCount64() + 8'000, std::memory_order_release);
+
     wm::GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
     auto nextManagerAttempt = std::chrono::steady_clock::time_point{};
     auto nextVolumeApply = std::chrono::steady_clock::time_point{};
@@ -350,7 +464,11 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         std::optional<Request> request;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait_for(lock, std::chrono::milliseconds(250), [&] {
+            const auto pollInterval = GetTickCount64() <
+                    hideWindowsUntilMs_.load(std::memory_order_acquire)
+                ? std::chrono::milliseconds(50)
+                : std::chrono::milliseconds(250);
+            wake_.wait_for(lock, pollInterval, [&] {
                 return stop.stop_requested() || !commands_.empty() || volumeDirty_;
             });
             if (stop.stop_requested()) break;
@@ -373,6 +491,9 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
 
         const auto now = std::chrono::steady_clock::now();
+        if (GetTickCount64() < hideWindowsUntilMs_.load(std::memory_order_acquire)) {
+            hideSpotifyWindows();
+        }
         if (!manager && now >= nextManagerAttempt) {
             try {
                 manager = wm::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
