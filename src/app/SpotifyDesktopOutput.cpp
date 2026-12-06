@@ -711,7 +711,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     const bool reachedEnd = lastDuration > 0 &&
                         std::max(lastPosition, position) >= lastDuration - 2500;
                     const bool stoppedAtEnd =
-                        playback.PlaybackStatus() == wm::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped;
+                        playback.PlaybackStatus() == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Stopped;
 
                     if (changedTrack && !title.empty()) {
                         // Spotify selected the next item itself (Autoplay, its own queue, or a native
