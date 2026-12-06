@@ -6,7 +6,6 @@
 #include "app/NetworkWatch.h"
 #include "app/Router.h"
 #include "app/Scrobbler.h"
-#include "app/SponsorBlock.h"
 #include "app/Tray.h"
 #include "app/WinShell.h"
 #include "ui/Widget.h"
@@ -93,8 +92,6 @@ private:
     void captureScreenshot();
     void syncSmtc();             // player state -> Windows media flyout / lock screen
     void syncDiscord();          // player state -> Discord Rich Presence
-    void sponsorTick();          // SponsorBlock: skip marked segments of the playing video
-    bool sponsorActive() const;
     // Mini player / tray / window lifecycle.
     void openMini();             // shows the mini player and hides the main window
     void closeMini();            // "Büyüt" / close: back to the full window
@@ -122,7 +119,6 @@ private:
     std::unique_ptr<youtube::MatchService> matcher_;
     std::unique_ptr<player::AudioCache> audioCache_;   // outlives player_ (its download threads store into it)
     std::unique_ptr<player::Player> player_;
-    SponsorBlock sponsor_;               // UI thread; follows player_->currentMatch()
     std::unique_ptr<spotify::Session> session_;
     std::unique_ptr<NetworkWatch> netWatch_;   // the network coming back: the session's waiting retry goes at once
     std::unique_ptr<ui::Window> window_;
