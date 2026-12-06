@@ -7,7 +7,9 @@
 #include "app/Snooze.h"
 #include "app/ContentFilter.h"
 #include "app/Source.h"
+#ifndef _WIN32
 #include "app/Stations.h"
+#endif
 #include "catalog/TrackKind.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -232,10 +234,12 @@ void startRadio(const std::string& seedUri, const std::wstring& seedName) {
 void endlessCheck(bool fromPlayer) {
     auto* p = ctx().player;
     // A built station (app/Stations) is endless by itself, whatever the setting and the login.
+#ifndef _WIN32
     if (p && stations::isStationContext(p->context().uri)) {
         stations::queueLow(fromPlayer);
         return;
     }
+#endif
     if (!p || !Settings::get().endlessPlayback || !radioAvailable()) return;
     if (p->repeat() != RepeatMode::Off || !p->current()) return;
     if (p->isLive()) return;   // internet radio: songs are never appended to a list of stations
