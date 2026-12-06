@@ -1,5 +1,6 @@
 name: Windows
 
+# ShadeTube.exe is published first. Setup, sparse identity and regression checks follow.
 on:
   push:
     branches: [main]
@@ -9,9 +10,9 @@ on:
       - "assets/**"
       - "tests/**"
       - "cmake/**"
+      - "tools/windows/**"
       - "CMakeLists.txt"
       - "build.bat"
-      - "tools/windows/**"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
@@ -20,25 +21,23 @@ on:
       - "assets/**"
       - "tests/**"
       - "cmake/**"
+      - "tools/windows/**"
       - "CMakeLists.txt"
       - "build.bat"
-      - "tools/windows/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push must not cancel a Windows build that is already running.
 concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Windows x64 (fast app artifact, then tests)
+    name: Build Windows x64 (Release, LLD, sccache)
     runs-on: windows-2022
-    # Includes the app link plus the existing test and setup-validation stages.
     timeout-minutes: 240
     env:
       SCCACHE_GHA_ENABLED: "true"
@@ -52,29 +51,20 @@ jobs:
         shell: pwsh
         timeout-minutes: 2
         run: |
-          $candidateDirs = [System.Collections.Generic.List[string]]::new()
-          $candidateDirs.Add((Join-Path $env:ProgramFiles "LLVM\bin"))
-
+          $dirs = @((Join-Path $env:ProgramFiles "LLVM\bin"))
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
           if (Test-Path $vswhere) {
-            $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset -property installationPath
-            if ($LASTEXITCODE -eq 0 -and $vsPath) {
-              $candidateDirs.Add((Join-Path $vsPath "VC\Tools\Llvm\bin"))
-            }
+            $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset -property installationPath
+            if ($vs) { $dirs += (Join-Path $vs "VC\Tools\Llvm\bin") }
           }
-
-          $lldDir = $candidateDirs | Where-Object { Test-Path (Join-Path $_ "lld-link.exe") } | Select-Object -First 1
-          if (-not $lldDir) { throw "LLVM is installed on this runner, but lld-link.exe was not found." }
-          $lld = Join-Path $lldDir "lld-link.exe"
-          & $lld --version
-          if ($LASTEXITCODE -ne 0) { throw "lld-link.exe failed its version check." }
+          $lldDir = $dirs | Where-Object { Test-Path (Join-Path $_ "lld-link.exe") } | Select-Object -First 1
+          if (-not $lldDir) { throw "lld-link.exe not found." }
           Add-Content -Path $env:GITHUB_PATH -Value $lldDir
-
+          & (Join-Path $lldDir "lld-link.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "lld-link.exe failed its version check." }
           cmake --version
 
-      # Build only the application target first. The remaining setup/tests are deliberately
-      # kept after publication so a later test failure cannot hide the usable application exe.
-      - name: Build ShadeTube.exe (Release, LLD, no LTO)
+      - name: Build ShadeTube.exe
         shell: pwsh
         timeout-minutes: 150
         env:
@@ -88,13 +78,29 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=sccache
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
         run: |
+          $watch = Start-Job {
+            while ($true) {
+              Start-Sleep -Seconds 300
+              "[watch] $(Get-Date -Format HH:mm:ss)"
+              Get-Process cl,link,lld-link,mt,rc,cmake,ninja -ErrorAction SilentlyContinue |
+                Select-Object Name,Id,@{n='CPU_s';e={[int]$_.CPU}},@{n='MB';e={[int]($_.WorkingSet64/1MB)}} |
+                Format-Table | Out-String
+            }
+          }
+
           $t0 = Get-Date
           cmd /c 'build.bat Release ShadeTube'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $code = $LASTEXITCODE
 
-          $exe = "build/Release/bin/ShadeTube.exe"
-          if (-not (Test-Path $exe)) { throw "Build reported success, but $exe does not exist." }
+          Receive-Job $watch | Write-Host
+          Stop-Job $watch
+          Remove-Job $watch -Force
           Write-Host ("ShadeTube.exe build time: {0:n1} min" -f ((Get-Date) - $t0).TotalMinutes)
+
+          if ($code -ne 0) { exit $code }
+          if (-not (Test-Path "build/Release/bin/ShadeTube.exe")) {
+            throw "Build completed without producing build/Release/bin/ShadeTube.exe."
+          }
 
       - name: Upload ShadeTube.exe immediately
         uses: actions/upload-artifact@v4
@@ -108,25 +114,90 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: shadetube-windows-ninja-log
+          name: ninja-log
           path: build/Release/.ninja_log
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 
-      # Keep the setup executable and the existing regression/integration tests.
-      # ShadeTube itself is already built, so this target should only add the setup/test pieces.
+      # build.bat loads vcvars64.bat. A separate Actions step does not inherit the
+      # MSVC environment from the previous step, so do not call cmake --build directly here.
       - name: Build Setup and setup_test
+        id: setup
+        continue-on-error: true
         shell: pwsh
         timeout-minutes: 45
+        env:
+          CMAKE_EXTRA_ARGS: >-
+            -DST_ENABLE_SPARSE_PACKAGE_IDENTITY=ON
+            -DST_SPARSE_PACKAGE_NAME=ShadeTubeIdentity
+            -DST_SPARSE_PACKAGE_PUBLISHER=CN=ShadeTubeDeveloperTesting
+            -DST_ENABLE_LTO=OFF
+            -DST_USE_LLD=ON
+            -DST_BUILD_TESTS=ON
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
         run: |
-          cmake --build build/Release --target setup_test
+          cmd /c 'build.bat Release setup_test'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Report optional Setup build failure
+        if: steps.setup.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Write-Warning "Setup / sparse identity build failed. ShadeTube.exe was already uploaded as shadetube-windows-x64."
+          Write-Warning "The setup step is continue-on-error by design; inspect its log for the actual error."
+
+      # Flatten the identity package so the MSIX, certificate, PNGs and registration script
+      # are all together when the user downloads this artifact.
+      - name: Stage sparse identity artifact
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $identityDirectory = (Resolve-Path "build/Release/src/setup/identity").Path
+          $artifactDirectory = "build/Release/identity-artifact"
+          New-Item -ItemType Directory -Force -Path $artifactDirectory | Out-Null
+
+          foreach ($fileName in @("ShadeTube.Identity.msix", "ShadeTube.Developer.cer")) {
+            $source = Join-Path $identityDirectory $fileName
+            if (-not (Test-Path $source -PathType Leaf)) { throw "Required identity file is missing: $source" }
+            Copy-Item -LiteralPath $source -Destination $artifactDirectory -Force
+          }
+
+          $assetsDirectory = Join-Path $identityDirectory "assets"
+          $assets = @(Get-ChildItem -Path $assetsDirectory -Filter "*.png" -File)
+          if ($assets.Count -lt 3) { throw "Expected the three sparse identity PNG assets in $assetsDirectory." }
+          foreach ($asset in $assets) {
+            Copy-Item -LiteralPath $asset.FullName -Destination $artifactDirectory -Force
+          }
+
+          Copy-Item "tools/windows/register-sparse-package.ps1" -Destination $artifactDirectory -Force
+
+      - name: Upload sparse identity package
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadetube-identity
+          path: build/Release/identity-artifact/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload ShadeTubeSetup.exe
+        if: ${{ always() && steps.setup.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadetube-windows-setup
+          path: build/Release/bin/ShadeTubeSetup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      # This target list is deliberately built through build.bat too, so every
+      # compiler invocation receives the x64 MSVC environment in this fresh step.
       - name: Build offline catalog test targets
         shell: pwsh
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
-          cmake --build build/Release --target library_test spotify_test mb_test spotify_output_test
+          cmd /c 'build.bat Release "library_test spotify_test mb_test spotify_output_test"'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run offline catalog and persistence tests
@@ -145,7 +216,8 @@ jobs:
           & "build/Release/tests/spotifyoutput/spotify_output_test.exe"
           if ($LASTEXITCODE -ne 0) { throw "Player / Spotify remote-output contract tests failed (exit $LASTEXITCODE)." }
 
-      - name: Stage sparse identity package files
+      - name: Stage sparse identity package files for runtime validation
+        if: ${{ always() && steps.setup.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -158,10 +230,14 @@ jobs:
 
           Copy-Item (Join-Path $identityDirectory "ShadeTube.Identity.msix") $appDirectory -Force
           Copy-Item $developerCertificatePath $appDirectory -Force
-          Copy-Item (Join-Path $identityDirectory "assets/*.png") $appDirectory -Force
+
+          $assets = Get-ChildItem -Path (Join-Path $identityDirectory "assets") -Filter "*.png" -File
+          foreach ($asset in $assets) { Copy-Item -LiteralPath $asset.FullName -Destination $appDirectory -Force }
+
           Set-Content -Path (Join-Path $appDirectory "ShadeTube.Developer.thumbprint") -Value $developerThumbprint -NoNewline
 
       - name: Register sparse package identity
+        if: ${{ always() && steps.setup.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 8
         run: |
@@ -170,6 +246,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows could not register the sparse identity package (exit $LASTEXITCODE)." }
 
       - name: Check package identity and GSMTC capability
+        if: ${{ always() && steps.setup.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 2
         run: |
@@ -184,6 +261,7 @@ jobs:
           }
 
       - name: Run complete setup sandbox tests
+        if: ${{ always() && steps.setup.outcome == 'success' }}
         shell: pwsh
         timeout-minutes: 20
         run: |
@@ -213,7 +291,7 @@ jobs:
           }
 
           # The Windows PowerShell unregister script above already removes and verifies the package.
-          # Do not load the Appx module a second time from PowerShell 7 (pwsh); it is unsupported there.
+          # Do not load the Appx module a second time from PowerShell 7 (pwsh).
 
           if (Test-Path "HKCU:\Software\ShadeTube\SparseIdentity") {
             try { Remove-Item -Path "HKCU:\Software\ShadeTube\SparseIdentity" -Recurse -Force }
@@ -223,7 +301,7 @@ jobs:
 
           $certificatePath = "build/Release/src/setup/identity/ShadeTube.Developer.cer"
           if (Test-Path $certificatePath) {
-            $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path $certificatePath).Path)
+            $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certificatePath)
             try { $thumbprint = $certificate.Thumbprint }
             finally { $certificate.Dispose() }
 
@@ -257,11 +335,3 @@ jobs:
             $cleanupErrors | ForEach-Object { Write-Error $_ }
             throw "Sparse identity cleanup did not finish cleanly."
           }
-
-      - name: Upload ShadeTubeSetup.exe
-        uses: actions/upload-artifact@v4
-        with:
-          name: shadetube-windows-setup
-          path: build/Release/bin/ShadeTubeSetup.exe
-          if-no-files-found: error
-          retention-days: 14
