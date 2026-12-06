@@ -572,6 +572,24 @@ bool decodeLoopbackMono(const BYTE* input, UINT32 frames, const WAVEFORMATEX* fo
 } // namespace
 
 SpotifyDesktopOutput::SpotifyDesktopOutput(float initialVolume) : volume_(std::clamp(initialVolume, 0.f, 1.f)) {
+    // Window hiding must not wait behind asynchronous GSMTC calls in the media-session worker.
+    windowHider_ = std::jthread([this](std::stop_token stop) {
+        std::mutex waitMutex;
+        std::unique_lock lock(waitMutex);
+        uint64_t observedGeneration = hideWakeGeneration_.load(std::memory_order_acquire);
+        while (!stop.stop_requested()) {
+            const bool urgent = GetTickCount64() < hideWindowsUntilMs_.load(std::memory_order_acquire);
+            lock.unlock();
+            hideSpotifyWindows();
+            lock.lock();
+            const auto delay = urgent ? std::chrono::milliseconds(50) : std::chrono::milliseconds(500);
+            windowHideWake_.wait_for(lock, delay, [&] {
+                return stop.stop_requested() ||
+                       hideWakeGeneration_.load(std::memory_order_acquire) != observedGeneration;
+            });
+            observedGeneration = hideWakeGeneration_.load(std::memory_order_acquire);
+        }
+    });
     worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
 }
 
@@ -594,6 +612,11 @@ SpotifyDesktopOutput::~SpotifyDesktopOutput() {
         worker_.request_stop();
         wake_.notify_all();
         worker_.join();
+    }
+    if (windowHider_.joinable()) {
+        windowHider_.request_stop();
+        windowHideWake_.notify_all();
+        windowHider_.join();
     }
 }
 
@@ -720,6 +743,8 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
     // URI activation may restore the already-running Spotify window even when ShellExecute is
     // passed SW_HIDE. Keep hiding its top-level window for a short hand-off window after activation.
     hideWindowsUntilMs_.store(GetTickCount64() + 12'000, std::memory_order_release);
+    hideWakeGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    windowHideWake_.notify_all();
     const std::wstring targetUri = toWide(uri);
     const HINSTANCE result = ShellExecuteW(nullptr, L"open", targetUri.c_str(), nullptr, nullptr, SW_HIDE);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
@@ -1017,11 +1042,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         ST_LOG_INFO("spotify-desktop", "reusing the existing Spotify process");
     }
     hideWindowsUntilMs_.store(GetTickCount64() + 8'000, std::memory_order_release);
+    hideWakeGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    windowHideWake_.notify_all();
 
     wm::GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
     auto nextManagerAttempt = std::chrono::steady_clock::time_point{};
     auto nextVolumeApply = std::chrono::steady_clock::time_point{};
-    auto nextWindowHide = std::chrono::steady_clock::time_point{};
     auto nextModesRetry = std::chrono::steady_clock::time_point{};
     auto endCandidateAt = std::chrono::steady_clock::time_point{};
     uint64_t appliedModesGeneration = 0;
@@ -1083,13 +1109,6 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         bool captureShouldRun = false;
 
         const auto now = std::chrono::steady_clock::now();
-        // Keep Spotify's UI hidden throughout playback. Spotify can restore its top-level window
-        // after URI activation, after an update, or when its own process recreates the window.
-        const bool hideFast = GetTickCount64() < hideWindowsUntilMs_.load(std::memory_order_acquire);
-        if (hideFast || now >= nextWindowHide) {
-            hideSpotifyWindows();
-            nextWindowHide = now + (hideFast ? std::chrono::milliseconds(50) : std::chrono::milliseconds(500));
-        }
         if (!manager && now >= nextManagerAttempt) {
             try {
                 manager = wm::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
