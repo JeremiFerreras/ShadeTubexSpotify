@@ -5,20 +5,30 @@
 #include "app/ContentFilterUi.h"
 #include "app/CreditsUi.h"
 #include "app/SongInfoUi.h"
+#ifndef _WIN32
 #include "app/DownloadSync.h"
+#endif
 #include "app/InternetRadio.h"
+#ifndef _WIN32
 #include "app/LocalLibrary.h"
+#endif
 #include "app/PlaylistEditing.h"
+#ifndef _WIN32
 #include "app/PodcastUi.h"
+#endif
 #include "app/Radio.h"
 #include "app/Router.h"
 #include "app/Shell.h"
 #include "app/SmartShuffle.h"
 #include "app/Snooze.h"
 #include "app/Source.h"
+#ifndef _WIN32
 #include "app/Stations.h"
+#endif
 #include "app/SystemOpen.h"
+#ifndef _WIN32
 #include "app/TagEditor.h"
+#endif
 #include "catalog/TrackKind.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -938,6 +948,7 @@ void showSleepTimerMenu(gfx::Point windowPos) {
     ui::Menu::open(ctx().window, windowPos, std::move(items));
 }
 
+#ifndef _WIN32
 // "Klasöre indir": a new download folder, then the existing ones.
 static std::vector<ui::MenuItem> downloadFolderItems(const std::vector<Track>& tracks) {
     std::vector<ui::MenuItem> items;
@@ -972,16 +983,24 @@ void showDownloadFolderMenu(const std::vector<Track>& tracks, gfx::Point windowP
     ui::Menu::open(ctx().window, windowPos, downloadFolderItems(tracks));
 }
 
+#endif
+
 void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const std::string& playlistId,
                    const std::string& recommendKey, std::function<void(const std::vector<Track>&)> removeRows) {
     if (picked.empty()) return;
-    // Internet radio stations and podcast episodes are not Spotify tracks. A station or episode gets its own menu.
+    // The Windows Spotify target does not expose local radio or podcast media types.
     std::vector<Track> tracks;
-    for (const auto& t : picked)
-        if (!radio::isStationId(t.id) && !catalog::isPodcastId(t.id)) tracks.push_back(t);
+    for (const auto& t : picked) {
+#ifndef _WIN32
+        if (!radio::isStationId(t.id) && !catalog::isPodcastId(t.id))
+#endif
+            tracks.push_back(t);
+    }
     if (tracks.empty()) {
+#ifndef _WIN32
         if (picked.size() == 1 && catalog::isPodcastId(picked.front().id)) showEpisodeMenu(picked.front(), windowPos);
         else if (picked.size() == 1) showStationMenu(picked.front(), windowPos);
+#endif
         return;
     }
     // Smart shuffle / "Geliştir": a recommendation can go into the list it was recommended for, or the suggestions can
@@ -1085,9 +1104,11 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         // Song radio is available only for Spotify catalog tracks.
         if (radioAvailable() && track.id.rfind("spotify:track:", 0) == 0 && !radioSeed(track.id).empty())
             items.push_back({tr(L"Şarkı radyosu"), "wifi", L"", [track] { startRadio(track.id, toWide(track.name)); }});
+#ifndef _WIN32
         // The radio builder (app/Stations) with this song as its first pick.
         if (stations::canSeed(track))
             items.push_back({tr(L"Bununla radyo oluştur…"), "radio", L"", [track] { stations::openBuilder({}, stations::seedOf(track)); }});
+#endif
         // Who made it (app/CreditsUi): performers, writers, producers and the label.
         if (auto credits = creditsMenuItem(track)) items.push_back(std::move(*credits));
         if (auto info = songInfoMenuItem(track)) items.push_back(std::move(*info));
