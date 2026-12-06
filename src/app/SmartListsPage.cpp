@@ -335,6 +335,9 @@ std::vector<Track> spotifyLiked(spotify::Api* api) {
     return out;
 }
 
+// Fresh songs for one mix lead: Spotify's radio of its song (when logged in), else ListenBrainz's similar artists' hits.
+std::vector<Track> freshFor(spotify::Api* api, const List& mix) {
+    std::vector<Track> out;
     if (api) {
         if (mix.seedTrackId.rfind("spotify:track:", 0) != 0) return out;
         const std::string uri = api->radioPlaylist(mix.seedTrackId);
@@ -349,7 +352,6 @@ std::vector<Track> spotifyLiked(spotify::Api* api) {
         for (auto& t : mb::topTracksForArtist(similar[i].id, 8)) out.push_back(std::move(t));
     return out;
 }
-
 Built runJob(Job job) {
     Built b;
     b.day = job.day;
