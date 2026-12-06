@@ -112,6 +112,9 @@ public:
     bool waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info = nullptr) const {
         return remote_ ? remote_->waveform(samples, count, info) : engine_->waveform(samples, count, info);
     }
+    void setVisualizerCaptureEnabled(bool enabled) {
+        if (remote_) remote_->setVisualizerCaptureEnabled(enabled);
+    }
     // The heard position with its time stamp and rate (video mode follows it). Its tag is the current item's while
     // clockTag() == clock().tag; otherwise the current item is not audible yet (loading, a crossfade not yet heard).
     audio::AudioEngine::Clock clock() const { return remote_ ? remote_->clock() : engine_->clock(); }
