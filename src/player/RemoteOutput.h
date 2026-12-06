@@ -11,6 +11,7 @@
 #include "catalog/Models.h"
 
 #include <cstdint>
+#include <algorithm>
 #include <functional>
 
 namespace st::player {
@@ -61,6 +62,12 @@ public:
     virtual bool acceptsWebm() const = 0;
     // True when open() needs a resolved media stream. Spotify Desktop opens the track URI itself.
     virtual bool requiresStream() const { return true; }
+    // Optional waveform tap for outputs that render audio in another process (Spotify Desktop).
+    virtual bool waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info = nullptr) const {
+        if (samples && count > 0) std::fill(samples, samples + count, 0.f);
+        if (info) *info = {};
+        return false;
+    }
 };
 
 } // namespace st::player
