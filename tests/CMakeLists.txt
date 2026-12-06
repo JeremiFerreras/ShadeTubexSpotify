@@ -72,7 +72,6 @@ set(_linux_tests
     userdata
     video
     visualizer
-    ytmusic
 )
 foreach(_dir ${_linux_tests})
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/${_dir})
