@@ -130,7 +130,8 @@ add_executable(ShadeTube WIN32
     $<$<NOT:$<BOOL:${WIN32}>>:DownloadsPage.cpp>
     $<$<NOT:$<BOOL:${WIN32}>>:DownloadSync.cpp> DownloadSync.h
     DragDrop.cpp DragDrop.h
-    DroppedFiles.cpp DroppedFiles.h
+    $<$<NOT:$<BOOL:${WIN32}>>:DroppedFiles.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:DroppedFiles.h>
     Genres.cpp Genres.h                 # genres: keys, tag values, counts, the artist-genre store (standalone)
     GenreLookup.cpp GenreLookup.h
     HeaderCollapse.cpp HeaderCollapse.h

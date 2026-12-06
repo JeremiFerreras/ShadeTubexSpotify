@@ -1,8 +1,10 @@
 #include "app/DragDrop.h"
 
+#ifndef _WIN32
 #include "app/DroppedFiles.h"
 #include "app/LocalLibrary.h"
 #include "app/PlaylistTransfer.h"
+#endif
 #include "app/Shell.h"
 #include "app/Source.h"
 #include "core/I18n.h"
@@ -13,11 +15,6 @@
 #include "ui/Popups.h"
 #include "ui/Window.h"
 
-#ifdef _WIN32
-#include <ole2.h>
-#include <shellapi.h>
-#include <wrl/implements.h>
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -67,12 +64,14 @@ bool primaryButtonDown() {
 void cancelDrag();
 void updateDrag(gfx::Point p);
 
+#ifndef _WIN32
 // Explorer files that include a playlist file (M3U, CSV, XSPF, JSON): the drop imports it, wherever it lands.
 const std::wstring* playlistFile(const DragPayload& p) {
     for (const auto& f : p.files)
         if (transfer::isPlaylistFile(f)) return &f;
     return nullptr;
 }
+#endif
 
 // Follows the pointer: count + first title for songs, what the drop does for files. Never hit-testable.
 class DragGhost : public ui::Widget {
@@ -109,6 +108,7 @@ public:
             c.pushOpacity(a);
             c.pushTransform(gfx::Matrix::Translation(-(1 - a) * 4, -(1 - a) * 4));
         }
+#ifndef _WIN32
         if (g_drag.explorer) {
             // A playlist file: "Listeyi içe aktar". Over the queue: "Sıraya ekle"; anywhere else the files play at once.
             const bool list = playlistFile(g_drag.payload) != nullptr;
@@ -121,7 +121,9 @@ public:
             c.strokeRounded(r, gfx::radii().toast, acc.base);
             c.icon(list ? "list" : queue ? "queue" : "play", {r.x + 12, r.cy() - 7, 14, 14}, acc.base);
             c.text(label_, {r.x + 12 + 14 + 8, r.y, w, r.h}, col.fgPrimary, gfx::VAlign::Center);
-        } else {
+        } else
+#endif
+        {
             // A small card of what travels: the first song's cover, its title, its artists or how many more come
             // along; several songs stack two hairline cards behind it and carry the count on the cover's corner.
             const float titleW = std::ceil(title_.measure().w), subW = std::ceil(sub_.measure().w);
@@ -220,6 +222,7 @@ void cancelDrag() {
     if (g_drag.active) endDrag();
 }
 
+#ifndef _WIN32
 // Files dropped from Explorer: read on a worker, then play (queueIndex < 0) or join the queue.
 void playDropped(std::vector<std::wstring> files, int queueIndex) {
     const bool folders = std::any_of(files.begin(), files.end(), [](const std::wstring& f) {
@@ -272,84 +275,9 @@ void playDropped(std::vector<std::wstring> files, int queueIndex) {
                              });
         });
 }
+#endif
 
-#ifdef _WIN32
-// ---- Explorer (OLE) drop target ------------------------------------------------------------------------------------
-
-std::vector<std::wstring> filesOf(IDataObject* data) {
-    std::vector<std::wstring> out;
-    FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-    STGMEDIUM medium{};
-    if (!data || FAILED(data->GetData(&fmt, &medium))) return out;
-    if (auto* drop = static_cast<HDROP>(GlobalLock(medium.hGlobal))) {
-        const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-        for (UINT i = 0; i < n; ++i) {
-            const UINT len = DragQueryFileW(drop, i, nullptr, 0);
-            std::wstring path(len, L'\0');
-            DragQueryFileW(drop, i, path.data(), len + 1);
-            if (!path.empty()) out.push_back(std::move(path));
-        }
-        GlobalUnlock(medium.hGlobal);
-    }
-    ReleaseStgMedium(&medium);
-    return out;
-}
-
-class ExplorerDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-                                                         IDropTarget> {
-public:
-    explicit ExplorerDrop(HWND hwnd) : hwnd_(hwnd) {}
-
-    STDMETHODIMP DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
-        valid_ = false;
-        auto files = filesOf(data);
-        if (usable() && std::any_of(files.begin(), files.end(), [](const std::wstring& f) {
-                return dropped::droppable(f) || transfer::isPlaylistFile(f);
-            })) {
-            valid_ = true;
-            DragPayload payload;
-            payload.files = std::move(files);
-            startDrag(std::move(payload), toDip(pt), true);
-        }
-        *effect = valid_ ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-        return S_OK;
-    }
-    STDMETHODIMP DragOver(DWORD, POINTL pt, DWORD* effect) override {
-        if (valid_ && g_drag.active && g_drag.explorer) updateDrag(toDip(pt));
-        *effect = valid_ ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-        return S_OK;
-    }
-    STDMETHODIMP DragLeave() override {
-        if (g_drag.explorer) cancelDrag();
-        valid_ = false;
-        return S_OK;
-    }
-    STDMETHODIMP Drop(IDataObject*, DWORD, POINTL pt, DWORD* effect) override {
-        *effect = valid_ ? DROPEFFECT_COPY : DROPEFFECT_NONE;
-        if (valid_ && g_drag.active && g_drag.explorer) dragdrop::finish(toDip(pt));
-        valid_ = false;
-        return S_OK;
-    }
-
-private:
-    gfx::Point toDip(POINTL pt) const {
-        POINT p{pt.x, pt.y};
-        ScreenToClient(hwnd_, &p);
-        const float s = ctx().window ? ctx().window->scale() : 1.f;
-        return {static_cast<float>(p.x) / s, static_cast<float>(p.y) / s};
-    }
-    // Not behind a dialog, and not on the Spotify connect screen.
-    static bool usable() {
-        auto* w = ctx().window;
-        if (!w || w->hasModal() || !ctx().player) return false;
-        const auto* shell = dynamic_cast<const Shell*>(w->root());
-        return shell && !shell->connectMode();
-    }
-
-    HWND hwnd_;
-    bool valid_ = false;
-};
-#else
+#ifndef _WIN32
 // ---- Files from the file manager (GTK drop target, ui::Window::onFilesDragOver / onFilesDropped) ---------------------
 // The same drag as Explorer's: the ghost and the targets' highlight while hovering (once GTK has the paths), the drop
 // where it lands. GTK may report the leave before or after the drop: a drop without a running drag starts and ends one
@@ -417,11 +345,16 @@ void finish(gfx::Point windowPos) {
     updateDrag(windowPos);
     DropTarget* target = g_drag.accepted ? g_drag.target : nullptr;
     const DragPayload payload = std::move(g_drag.payload);
+#ifndef _WIN32
     const bool explorer = g_drag.explorer;
     endDrag();
     if (const std::wstring* list = explorer ? playlistFile(payload) : nullptr) transfer::importFile(*list);
     else if (target) target->drop(payload, windowPos);
     else if (explorer) playDropped(payload.files, -1);   // files dropped anywhere else play at once
+#else
+    endDrag();
+    if (target) target->drop(payload, windowPos);
+#endif
 }
 
 void cancel() { cancelDrag(); }
@@ -436,18 +369,25 @@ void forgetTarget(DropTarget* target) {
 }
 
 std::vector<catalog::Track> tracksForRow(const Route& row, const std::vector<catalog::Track>& tracks) {
-    dropped::DropRow kind;
-    if (row.kind == RouteKind::Liked) {
-        kind = dropped::DropRow::Liked;
-    } else if (row.kind == RouteKind::Playlist && source::loggedIn()) {
+    std::vector<catalog::Track> out;
+    const bool liked = row.kind == RouteKind::Liked;
+    const bool spotifyPlaylist = row.kind == RouteKind::Playlist && source::loggedIn();
+    const bool localPlaylist = row.kind == RouteKind::Playlist && !source::loggedIn() && ctx().library.playlist(row.id);
+    if (liked) {
+        for (const auto& track : tracks)
+            if (!track.id.empty() && track.id.rfind("radio:", 0) != 0 && ctx().library.canLike(track.id))
+                out.push_back(track);
+    } else if (spotifyPlaylist) {
         if (!isEditableSpotifyPlaylist(row.id)) return {};
-        kind = dropped::DropRow::SpotifyPlaylist;
-    } else if (row.kind == RouteKind::Playlist && ctx().library.playlist(row.id)) {
-        kind = dropped::DropRow::LocalPlaylist;
-    } else {
-        return {};
+        for (const auto& track : tracks)
+            if (!track.id.empty() && track.id.rfind("radio:", 0) != 0 &&
+                track.id.rfind("spotify:track:", 0) == 0)
+                out.push_back(track);
+    } else if (localPlaylist) {
+        for (const auto& track : tracks)
+            if (!track.id.empty() && track.id.rfind("radio:", 0) != 0) out.push_back(track);
     }
-    return dropped::droppableOn(kind, tracks, [](const std::string& id) { return ctx().library.canLike(id); });
+    return out;
 }
 
 void dropOnRow(const Route& row, const std::vector<catalog::Track>& tracks) {
@@ -463,10 +403,12 @@ void dropOnRow(const Route& row, const std::vector<catalog::Track>& tracks) {
 }
 
 void dropOnQueue(int orderIndex, const DragPayload& payload) {
+#ifndef _WIN32
     if (payload.fromExplorer()) {
         playDropped(payload.files, orderIndex);
         return;
     }
+#endif
     auto* p = ctx().player;
     if (!p) return;
     const bool wasEmpty = p->current() == nullptr;
@@ -595,37 +537,20 @@ void schedulePlayDemo() {
 void initDragDrop() {
     scheduleDemo();
     schedulePlayDemo();
+#ifndef _WIN32
     dropped::Store::get().load();
-    // A dropped file outside the local library still plays after a restart (restored queue, history, stats). Asked
-    // before the local library's resolver, which answers every "local:" id (an unknown one with a path that fails).
+    // A dropped file outside the local library still plays after a restart (restored queue, history, stats).
     auto& resolvers = ctx().localFileResolvers;
     resolvers.insert(resolvers.begin(), [](const std::string& id) -> std::wstring {
         return id.rfind("local:", 0) == 0 ? dropped::Store::get().pathFor(id) : std::wstring();
     });
+#endif
 
     auto* w = ctx().window;
     if (!w) return;
 #ifndef _WIN32
     w->onFilesDragOver = filesOver;
     w->onFilesDropped = filesDropped;
-#else
-    const HWND hwnd = w->hwnd();
-    // OLE drag and drop needs OleInitialize on this (STA) thread; main.cpp only initialized COM.
-    if (FAILED(OleInitialize(nullptr))) {
-        ST_LOG_WARN("dragdrop", "OleInitialize failed: dropping files from Explorer is off");
-        return;
-    }
-    const auto target = Microsoft::WRL::Make<ExplorerDrop>(hwnd);
-    if (!target || FAILED(RegisterDragDrop(hwnd, target.Get()))) {
-        ST_LOG_WARN("dragdrop", "RegisterDragDrop failed: dropping files from Explorer is off");
-        return;
-    }
-    // The registration holds the target; it must be revoked before the window goes away.
-    auto previous = w->onMessage;
-    w->onMessage = [previous, hwnd](UINT msg, WPARAM wp, LPARAM lp) {
-        if (msg == WM_DESTROY) RevokeDragDrop(hwnd);
-        if (previous) previous(msg, wp, lp);
-    };
 #endif
 }
 
