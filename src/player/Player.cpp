@@ -1366,7 +1366,6 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
 
 // A remote output may advance by itself (Autoplay / recommendations). Mirror that choice in ShadeTube's
 // visible queue so the app continues to reflect the player that is producing the sound.
-void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
 void Player::onRemotePlaybackModesChanged(bool shuffle, int repeatMode) {
     const RepeatMode repeat = static_cast<RepeatMode>(std::clamp(repeatMode, 0, 2));
     bool changed = false;
@@ -1392,6 +1391,7 @@ void Player::onRemotePlaybackModesChanged(bool shuffle, int repeatMode) {
     }
 }
 
+void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
     if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
 
     int slot = -1;
