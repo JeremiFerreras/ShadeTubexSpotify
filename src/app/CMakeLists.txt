@@ -91,7 +91,6 @@ add_executable(ShadeTube WIN32
     main.cpp
     AboutSettings.cpp
     Accounts.cpp Accounts.h
-    AltSourceSettings.cpp
     App.cpp App.h
     AudioSettings.cpp
     AutoEq.cpp AutoEq.h
