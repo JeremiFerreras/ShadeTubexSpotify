@@ -102,6 +102,31 @@ std::unordered_set<DWORD> spotifyProcessIds() {
     return ids;
 }
 
+// Process-loopback must target the top-level Spotify process so the Windows API can include its
+// renderer / helper children as one tree (capturing a renderer PID alone misses sibling streams).
+DWORD spotifyRootProcessId() {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+
+    std::vector<std::pair<DWORD, DWORD>> processes;
+    std::unordered_set<DWORD> spotifyIds;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szExeFile, L"Spotify.exe") == 0) {
+                processes.emplace_back(entry.th32ProcessID, entry.th32ParentProcessID);
+                spotifyIds.insert(entry.th32ProcessID);
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+
+    for (const auto& [pid, parent] : processes)
+        if (!spotifyIds.contains(parent)) return pid;
+    return processes.empty() ? 0 : processes.front().first;
+}
+
 bool isSpotifyExecutable(const std::wstring& path) {
     if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
     const size_t slash = path.find_last_of(L"\\/");
@@ -504,6 +529,15 @@ audio::AudioEngine::Clock SpotifyDesktopOutput::clock() const {
     return result;
 }
 
+bool SpotifyDesktopOutput::waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info) const {
+    if (!playing_.load(std::memory_order_acquire) || tag_.load(std::memory_order_acquire) == 0) {
+        if (samples && count > 0) std::fill(samples, samples + count, 0.f);
+        if (info) *info = {};
+        return false;
+    }
+    return loopback_.waveform(samples, count, info);
+}
+
 void SpotifyDesktopOutput::run(std::stop_token stop) {
     try {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
@@ -536,6 +570,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     auto nextVolumeApply = std::chrono::steady_clock::time_point{};
     auto nextWindowHide = std::chrono::steady_clock::time_point{};
     auto nextModesRetry = std::chrono::steady_clock::time_point{};
+    auto nextLoopbackProbe = std::chrono::steady_clock::time_point{};
     auto endCandidateAt = std::chrono::steady_clock::time_point{};
     uint64_t appliedModesGeneration = 0;
     uint64_t confirmedGeneration = 0;
@@ -589,6 +624,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
 
         const auto now = std::chrono::steady_clock::now();
+        if (now >= nextLoopbackProbe) {
+            // Capture only Spotify's process tree. This is independent of GSMTC metadata polling
+            // and never falls back to system-wide audio capture.
+            loopback_.setTargetProcess(requestActive ? spotifyRootProcessId() : 0);
+            nextLoopbackProbe = now + std::chrono::seconds(1);
+        }
         // Keep Spotify's UI hidden throughout playback. Spotify can restore its top-level window
         // after URI activation, after an update, or when its own process recreates the window.
         const bool hideFast = GetTickCount64() < hideWindowsUntilMs_.load(std::memory_order_acquire);
