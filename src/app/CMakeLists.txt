@@ -272,7 +272,7 @@ if(WIN32)
     # windowsapp: C++/WinRT SystemMediaTransportControls (Smtc). bcrypt: MD5 for Last.fm signatures, AES-GCM / ECDH for
     # "Birlikte dinle". crypt32: DPAPI. winhttp: the MQTT WebSocket of "Birlikte dinle". secur32: the Windows display name.
     # ws2_32 + iphlpapi + qrcodegen: the phone remote control (LAN server, adapter addresses, pairing QR code).
-    target_link_libraries(ShadeTube PRIVATE st_ui st_video st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_ytmusic st_catalog st_audio st_install st_core webview2
+    target_link_libraries(ShadeTube PRIVATE st_ui st_video st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_catalog st_audio st_install st_core webview2
         windowsapp bcrypt crypt32 winhttp secur32 ws2_32 iphlpapi qrcodegen mmdevapi shell32)
 else()
     # Linux (docs/DEVELOPMENT.md 3.86): the Windows-only sources out, their Linux counterparts in. GtkApplication +
@@ -323,7 +323,7 @@ else()
     endif()
     find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
     pkg_check_modules(ST_ICU REQUIRED IMPORTED_TARGET icu-i18n icu-uc)   # LibrarySort: collation in the UI's locale
-    target_link_libraries(ShadeTube PRIVATE st_ui st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_ytmusic st_catalog st_audio st_install st_core
+    target_link_libraries(ShadeTube PRIVATE st_ui st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_catalog st_audio st_install st_core
         qrcodegen PkgConfig::ST_APP_DESKTOP PkgConfig::ST_GLIB OpenSSL::SSL OpenSSL::Crypto
         PkgConfig::ST_FFMPEG    # LocalLibrary reads durations and the tags of WAV / WMA / AAC through libavformat
         PkgConfig::ST_ICU st_video)
