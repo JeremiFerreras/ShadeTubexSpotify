@@ -1,8 +1,8 @@
 #pragma once
 // The full-screen visualizer ("Görselleştirici", docs/DEVELOPMENT.md): a modal overlay over the whole main window on
-// Now Playing's drifting cover backdrop (app/CoverBackdrop). What plays comes from the engine's waveform tap
-// (AudioEngine::waveform) through audio/VisualAnalysis (bands, peaks, bass / mid / treble, beats, the oscilloscope's
-// view), drawn in one of four modes in the theme's colours and the cover's:
+// Now Playing's drifting cover backdrop (app/CoverBackdrop). What plays comes from Player's waveform tap
+// (AudioEngine or a remote output's capture) through audio/VisualAnalysis (bands, peaks, bass / mid / treble, beats,
+// the oscilloscope's view), drawn in one of four modes in the theme's colours and the cover's:
 //   Spektrum  thin bars on a baseline with held, falling peaks and a faint reflection
 //   Halka     the round cover in the middle, the spectrum mirrored around it, a ring that leaves it on every beat
 //   Dalga     the waveform as a tapered line across the view with a short trail (the seek wave's language)
