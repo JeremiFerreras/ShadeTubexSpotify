@@ -588,7 +588,9 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     };
 
     c.library.load();
+#ifndef _WIN32
     c.downloads.load();
+#endif
     showShell();
     // Started by Windows at sign-in with "Tepside başlat": no window, only the tray icon (it is added as soon as the
     // taskbar exists; see housekeeping() for the fallback). Dev captures always show the window.
@@ -724,7 +726,9 @@ App::~App() {
 #endif
     persist();       // also stores the mini player position while it is still on screen; the persist hooks stop the
                      // features' long pool work (a sync listing, imports, scans, podcast downloads, video lookups)
+#ifndef _WIN32
     ctx().downloads.shutdown();   // the active download stops (its record was saved queued just now)
+#endif
     auto& c = ctx();
     c.openMiniPlayer = nullptr;
     c.miniToast = nullptr;
@@ -875,7 +879,9 @@ void App::showShell() {
     else if (options_.route == "liked") start = {RouteKind::Liked};
     else if (options_.route == "library") start = {RouteKind::Library};
     else if (options_.route.rfind("library:", 0) == 0) start = {RouteKind::Library, options_.route.substr(8)};
+#ifndef _WIN32
     else if (options_.route == "downloads") start = {RouteKind::Downloads};
+#endif
     else if (options_.route == "stats") start = {RouteKind::Stats};
     else if (options_.route == "local") start = {RouteKind::LocalFiles};
     else if (options_.route.rfind("local:", 0) == 0) start = {RouteKind::LocalFiles, options_.route.substr(6)};
@@ -891,7 +897,9 @@ void App::showShell() {
     startRoute_ = start;
     router_->navigate(start, true);
     if (player_) player_->restoreSession();
+#ifndef _WIN32
     if (player_ && !options_.playEpisode.empty()) devPlayEpisode(options_.playEpisode);
+#endif
     if (options_.route == "nowplaying" || options_.route == "lyrics")
         Dispatcher::post([this] { ctx().toggleNowPlaying(true); });
     if (options_.route == "lyrics")   // dev: the full-screen lyrics over Now Playing
@@ -915,6 +923,7 @@ void App::showShell() {
         }
     }
     if (options_.login) Dispatcher::post([this] { startLogin(); });
+#ifndef _WIN32
     if (!options_.download.empty()) {
         catalog::Track t;
         const auto dash = options_.download.find(" - ");
@@ -923,6 +932,7 @@ void App::showShell() {
         t.id = "dl:" + options_.download;
         Dispatcher::post([this, t] { ctx().downloads.enqueue(t); });
     }
+#endif
 }
 
 void App::wirePlayer() {
@@ -984,7 +994,8 @@ void App::wirePlayer() {
         syncTray();
         if (window_) window_->invalidate();
     });
-    // Offline: play a downloaded track from its file instead of resolving YouTube.
+#ifndef _WIN32
+    // Local files and downloads use the separate audio-engine output, not Spotify Desktop.
     player_->localFileFor = [](const std::string& id) -> std::wstring {
         const auto* it = ctx().downloads.item(id);
         if (it && it->state == DlState::Done && !it->filePath.empty()) return toWide(it->filePath);
@@ -992,6 +1003,7 @@ void App::wirePlayer() {
             if (std::wstring path = resolve(id); !path.empty()) return path;
         return {};
     };
+#endif
 }
 
 // Pushes the player state to the Windows media controls. Every Smtc setter drops unchanged values, so this is
@@ -1183,8 +1195,10 @@ void App::housekeeping() {
     auto& s = Settings::get();
     if (s.consumeDirty()) s.save();
     ctx().library.saveIfDirty();
+#ifndef _WIN32
     ctx().downloads.tick();          // pump the download queue
     ctx().downloads.saveIfDirty();
+#endif
     // Sleep timer (2 s resolution is plenty).
     if (auto& c = ctx(); c.sleepDeadlineMs > 0 && steadyMs() >= c.sleepDeadlineMs) {
         c.sleepDeadlineMs = 0;
@@ -1544,7 +1558,9 @@ void App::persist() {
     if (mini_ && options_.screenshotAfterMs <= 0) mini_->savePosition();
     if (player_) player_->saveSession();
     ctx().library.saveIfDirty(/*now=*/true);
+#ifndef _WIN32
     ctx().downloads.saveIfDirty(/*now=*/true);
+#endif
     if (matcher_) matcher_->flush();
     if (audioCache_) audioCache_->flush();
     for (auto& hook : ctx().persistHooks) hook();
