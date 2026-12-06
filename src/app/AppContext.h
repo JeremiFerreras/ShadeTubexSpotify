@@ -1,14 +1,18 @@
 #pragma once
 // Services shared by the shell and pages (owned by App; accessed on the UI thread via app::ctx()).
 #include "app/CatalogJson.h"
+#ifndef _WIN32
 #include "app/Downloads.h"
+#endif
 #include "catalog/Models.h"
 #include "core/Async.h"
 #include "core/Settings.h"
 #include "gfx/Types.h"
 #include "player/Player.h"
 #include "spotify/Session.h"
+#ifndef _WIN32
 #include "youtube/MatchService.h"
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -119,22 +123,28 @@ private:
 };
 
 struct AppContext {
+#ifndef _WIN32
     youtube::MatchService* matcher = nullptr;
+    player::AudioCache* audioCache = nullptr;
+#endif
     player::Player* player = nullptr;
-    player::AudioCache* audioCache = nullptr;   // song cache: played streams on disk (owned by App; file work on workers)
     ui::Window* window = nullptr;
     Router* router = nullptr;
     spotify::Session* session = nullptr;        // the user's Spotify session (nullptr only during teardown)
     Scrobbler* scrobbler = nullptr;             // Last.fm / ListenBrainz scrobbling (owned by App)
     DiscordRpc* discord = nullptr;              // Discord Rich Presence (owned by App)
     Library library;
+#ifndef _WIN32
     DownloadManager downloads;
+#endif
 
     std::function<void(bool)> toggleNowPlaying; // full-screen Now Playing
     std::function<void(bool)> toggleQueue;      // side queue panel
     std::function<void()> toggleFriendActivity; // "Arkadaş etkinliği" side panel (Spotify; app/Social.h)
     std::function<void()> openMiniPlayer;
+#ifndef _WIN32
     std::function<void(const catalog::Track&)> showMatchPicker;
+#endif
     std::function<void()> startSpotifyLogin;    // opens the WebView2 login window
     std::function<void()> logoutSpotify;        // signs the active account out (another one takes over, else the connect screen)
     std::function<void(bool)> showConnect;      // toggles the full-window Spotify connect overlay
@@ -167,8 +177,10 @@ struct AppContext {
     // accounts::dataDir(), drop work in flight for it) and right after (load the new account's files from there).
     std::vector<std::function<void()>> accountLeaveHooks;
     std::vector<std::function<void()>> accountEnterHooks;
+#ifndef _WIN32
     // Offline playback: asked after the downloads, first non-empty path wins (e.g. the local music library).
     std::vector<std::function<std::wstring(const std::string& trackId)>> localFileResolvers;
+#endif
     // Windows of features (the video window, app/VideoMode), rendered by App's loop like the main window and the mini
     // player and counted as "on screen" for the idle graphics release; each returns nullptr while it has none.
     std::vector<std::function<ui::Window*()>> extraWindows;
@@ -212,35 +224,37 @@ void initHeadphoneEq();        // app/HeadphoneEqSettings.cpp (Kulaklık düzelt
 inline void initFeatures() {
     initListenStats();
     initPlaybackFeatures();
+#ifndef _WIN32
     initLocalLibrary();
-    initUpdater();
     initInternetRadio();
-    initWinShell();
     initDownloadSync();
     initDragDrop();
+    initPodcasts();
+    initTempo();
+    initStations();
+    initHeadphoneEq();
+    initCast();
+    initVideoMode();
+    initVisualizer();
+#endif
+    initUpdater();
+    initWinShell();
     initLyrics();
     initLibraryViews();
-    initPodcasts();
     initSmartShuffle();
     initNewReleases();
     initRemote();
     initTogether();
     initShareFeatures();
-    initVideoMode();
     initSongNotifications();
     initBlends();
     initSongRecognition();
-    initVisualizer();
-    initTempo();
     initRuleLists();
     initHomeLayout();
     initAudioFocus();
     initPrivateSession();
-    initCast();
     initArtistEvents();
-    initStations();
     initContentFilters();
-    initHeadphoneEq();
 }
 
 // Gizli oturum (app/PrivateSessionUi.cpp): on / off (Settings::privateSessionEnds says when it ends by itself), and the
@@ -267,7 +281,9 @@ std::vector<ui::MenuItem> addToPlaylistItems(const std::vector<catalog::Track>& 
 // Adds songs to the playlist `id` and reports with a toast: an editable Spotify playlist (logged in; only its Spotify
 // songs, the others are noted) or a local playlist. Used by the menu above and by drag and drop.
 void addToPlaylistWithToast(const std::string& id, const std::vector<catalog::Track>& tracks);
+#ifndef _WIN32
 void showDownloadFolderMenu(const std::vector<catalog::Track>& tracks, gfx::Point windowPos);
+#endif
 
 // Sleep timer.
 int64_t steadyMs();
