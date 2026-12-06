@@ -251,8 +251,10 @@ std::vector<Item> staticItems() {
                                     [] { clearQueueWithUndo(); }));
     for (auto& qc : queues::paletteCommands())   // several queues: switch to each other one, new, move the upcoming songs
         items.push_back(commandItem(qc.key, qc.title, tr(L"Çalma sırası"), qc.icon, std::move(qc.run)));
+#ifndef _WIN32
     for (auto& sc : stations::paletteCommands())   // radio builder: "Radyo oluştur", then each saved station
         items.push_back(commandItem(sc.key, sc.title, sc.subtitle, sc.icon, std::move(sc.run)));
+#endif
     if (!source::loggedIn() && ctx().startSpotifyLogin)
         items.push_back(commandItem("cmd:spotify-login", tr(L"Spotify ile bağlan"), L"Spotify", "spotify-link",
                                     [] { ctx().startSpotifyLogin(); }));
@@ -269,8 +271,10 @@ std::vector<Item> staticItems() {
     }
     for (auto& jc : together::paletteCommands())   // "Birlikte dinle": start / join / copy the link / leave
         items.push_back(commandItem(jc.key, jc.title, tr(L"Birlikte dinle"), jc.icon, std::move(jc.run)));
+#ifndef _WIN32
     for (auto& cc : cast::paletteCommands())       // cast to device: the picker, this PC, each device found
         items.push_back(commandItem(cc.key, cc.title, tr(L"Cihazda çal"), cc.icon, std::move(cc.run)));
+#endif
     for (auto& bc : blends::paletteCommands())     // Blend: create / join / each blend
         items.push_back(commandItem(bc.key, bc.title, bc.subtitle, bc.icon, std::move(bc.run)));
     items.push_back(commandItem("cmd:year-review", tr(L"Yılın özeti hikâyesi"), tr(L"İstatistikler"), "sparkle", [] { review::open(); }));

@@ -128,7 +128,7 @@ add_executable(ShadeTube WIN32
     $<$<NOT:$<BOOL:${WIN32}>>:DownloadRecords.cpp> DownloadRecords.h
     $<$<NOT:$<BOOL:${WIN32}>>:Downloads.cpp> Downloads.h
     $<$<NOT:$<BOOL:${WIN32}>>:DownloadsPage.cpp>
-    $<$<NOT:$<BOOL:${WIN32}>>:DownloadSync.cpp> DownloadSync.h
+    $<$<NOT:$<BOOL:${WIN32}>>:DownloadSync.cpp> $<$<BOOL:${WIN32}>:DownloadSyncSpotify.cpp> DownloadSync.h
     DragDrop.cpp DragDrop.h
     $<$<NOT:$<BOOL:${WIN32}>>:DroppedFiles.cpp>
     $<$<NOT:$<BOOL:${WIN32}>>:DroppedFiles.h>
@@ -175,9 +175,9 @@ add_executable(ShadeTube WIN32
     PageTransition.cpp PageTransition.h
     Pages.h
     PlaybackSettings.cpp
-    $<$<NOT:$<BOOL:${WIN32}>>:Preview.cpp> Preview.h
+    $<$<NOT:$<BOOL:${WIN32}>>:Preview.cpp> $<$<BOOL:${WIN32}>:PreviewSpotify.cpp> Preview.h
     QueueSwitcher.cpp QueueSwitcher.h   # several queues: the queue panel's picker, its dialogs, palette entries
-    $<$<NOT:$<BOOL:${WIN32}>>:PreviewSession.cpp> PreviewSession.h
+    PreviewSession.cpp PreviewSession.h
     PlaylistDetails.cpp
     PlaylistEditing.cpp PlaylistEditing.h
     PlaylistIO.cpp PlaylistIO.h
@@ -199,11 +199,11 @@ add_executable(ShadeTube WIN32
     $<$<NOT:$<BOOL:${WIN32}>>:PodcastsSpotify.cpp> PodcastsSpotify.h
     ProfilePage.cpp
     ProxySettings.cpp ProxySettings.h
-    $<$<NOT:$<BOOL:${WIN32}>>:Podcasts.cpp> Podcasts.h
-    $<$<NOT:$<BOOL:${WIN32}>>:PodcastChapters.cpp> PodcastChapters.h
+    Podcasts.cpp Podcasts.h
+    PodcastChapters.cpp PodcastChapters.h
     $<$<NOT:$<BOOL:${WIN32}>>:PodcastChapterList.cpp> PodcastChapterList.h
-    $<$<NOT:$<BOOL:${WIN32}>>:PodcastExtras.cpp> PodcastExtras.h
-    $<$<NOT:$<BOOL:${WIN32}>>:InternetRadio.cpp> InternetRadio.h
+    $<$<NOT:$<BOOL:${WIN32}>>:PodcastExtras.cpp> $<$<BOOL:${WIN32}>:PodcastExtrasSpotify.cpp> PodcastExtras.h
+    $<$<NOT:$<BOOL:${WIN32}>>:InternetRadio.cpp> $<$<BOOL:${WIN32}>:InternetRadioSpotify.cpp> InternetRadio.h
     $<$<NOT:$<BOOL:${WIN32}>>:Casting.cpp> Casting.h # cast to device: the picker, the player's remote output, the media it serves
     $<$<NOT:$<BOOL:${WIN32}>>:CastDiscovery.cpp> CastDiscovery.h # SSDP + mDNS discovery (standalone)
     $<$<NOT:$<BOOL:${WIN32}>>:CastMedia.cpp> CastMedia.h # the LAN media server devices fetch from (standalone)
