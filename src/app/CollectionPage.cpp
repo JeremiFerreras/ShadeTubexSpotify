@@ -493,6 +493,33 @@ private:
               });
     }
 
+    Meta localMeta() const {
+        Meta m;
+        auto& lib = ctx().library;
+        if (kind_ == Kind::Liked) {
+            m.label = tr(L"ÇALMA LİSTESİ · BU BİLGİSAYARDA");
+            m.title = tr(L"Beğenilen Şarkılar");
+            m.owner = tr(L"Sen");
+            m.total = static_cast<int>(lib.liked().size());
+        } else if (const auto* p = lib.playlist(id_)) {
+            m.label = i18n::format(tr(L"ÇALMA LİSTESİ · {}"),
+                                   {p->createdAt ? trDate(p->createdAt, true) : std::wstring(tr(L"YEREL"))});
+            m.title = toWide(p->name);
+            m.description = toWide(p->description);
+            m.owner = tr(L"Sen");
+            m.images = p->images;
+            m.total = p->totalTracks;
+        }
+        return m;
+    }
+
+    std::vector<Track> localTracks() const {
+        auto& lib = ctx().library;
+        if (kind_ == Kind::Liked) return lib.liked();
+        if (const auto* t = lib.playlistTracks(id_)) return *t;
+        return {};
+    }
+
     void addEmptyState() {
         const bool liked = kind_ == Kind::Liked;
         empty_ = emptyState(col_, liked ? "heart" : "playlist",
