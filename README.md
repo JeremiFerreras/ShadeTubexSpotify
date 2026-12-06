@@ -4,8 +4,8 @@
 
 # ShadeTube
 
-**Your Spotify library, played from YouTube — in a fast, native app for Windows and Linux.**<br/>
-No ads. No Premium. No Electron. One ~20 MB exe, written from scratch in C++.
+**Your Spotify library in a fast, native music app for Windows and Linux.**<br/>
+No Electron. No browser shell. One ~20 MB exe, written from scratch in C++.
 
 [![Release](https://img.shields.io/github/v/release/shadesofdeath/ShadeTube?style=flat-square&color=DDFF47&labelColor=0F0D0B)](https://github.com/shadesofdeath/ShadeTube/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/shadesofdeath/ShadeTube/total?style=flat-square&color=DDFF47&labelColor=0F0D0B)](https://github.com/shadesofdeath/ShadeTube/releases)
@@ -65,8 +65,10 @@ starts instantly and stays light.
 - 🔄 **Import & export playlists** — save any playlist, Liked Songs, an album or the queue as M3U8, CSV (Excel),
   XSPF or JSON; import M3U, XSPF, CSV from Exportify / TuneMyMusic / Soundiiz, or a YouTube / YouTube Music
   playlist link, as a playlist of your own.
-- 🚫 **No ads, no Premium** — audio comes from YouTube, matched automatically; pick another video with
-  "Wrong match?" if one is off (its suggestions, any search or a pasted YouTube link).
+- 🚫 **Ad-free YouTube playback** — on the YouTube-backed playback path, audio is matched automatically; no
+  Premium account is needed. Windows currently uses the official Spotify Desktop app as its playback engine, so
+  Spotify's own ad policy applies unless you choose to apply SpotX. ShadeTube links to the official SpotX guide in
+  Settings → Playback, but never patches or changes Spotify automatically.
 - ✨ **Smart shuffle & Enhance** — Spotify Premium's recommendations for free: smart shuffle mixes songs that fit into
   the queue (on Spotify playlists and Liked Songs, Spotify's own smart shuffle picks), Enhance mixes them into a
   playlist; add one for real with a click.
@@ -146,6 +148,8 @@ starts instantly and stays light.
 - 🎼 **Key & Smart reorder** — the musical key of your songs (Camelot "8A" or "A min") as a column and a rule field;
   "Smart reorder" sorts a playlist or the queue so keys, tempos and energy flow, with a preview and undo.
 - 🌈 **Visualizer** — a full-screen view in the cover's colours: spectrum, ring, wave or aurora (press V).
+  In Windows Spotify Desktop playback it reads the Spotify process tree directly (Windows 10 build 20348+); it
+  never captures unrelated system audio.
 - ⚡ **Light and self-updating** — a ~20 MB exe; take the portable zip that runs without installing, or the setup
   that installs it for your user (no admin). New versions update in place.
 - 🔒 **Private** — no telemetry, no accounts of ours. Your Spotify session is stored encrypted with Windows DPAPI.
@@ -300,7 +304,7 @@ the artists.
 
 ## ☕ Support ShadeTube
 
-ShadeTube is free, has no ads and collects nothing, and it is made by one person in their spare time. If it has
+ShadeTube is free and collects no listening data for its own advertising. Ad behaviour depends on the selected playback engine: YouTube-backed playback is ad-free, while Spotify Desktop follows the user's Spotify plan unless SpotX is applied separately. If it has
 become your everyday player, you can buy me a coffee — it keeps the updates coming. Thank you!
 
 <a href="https://buymeacoffee.com/berkayay"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-buymeacoffee.com%2Fberkayay-DDFF47?style=for-the-badge&logo=buymeacoffee&logoColor=0F0D0B&labelColor=DDFF47&color=0F0D0B" alt="Buy me a coffee" /></a>
