@@ -198,48 +198,40 @@ void hideSpotifyWindows() {
 
 // Spotify is a separate process. Apply the player's volume to Spotify's Windows audio
 // session rather than changing ShadeTube's own (silent) WASAPI output.
-void applySpotifyVolume(float volume) {
+bool applySpotifyVolume(float volume) {
     const auto pids = spotifyProcessIds();
-    if (pids.empty()) return;
-
+    if (pids.empty()) return false;
     ComPtr<IMMDeviceEnumerator> devices;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices))) || !devices)
-        return;
-
+        return false;
     ComPtr<IMMDeviceCollection> endpoints;
-    if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) || !endpoints) return;
-
+    if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints))) return false;
+    bool applied = false;
     UINT endpointCount = 0;
-    if (FAILED(endpoints->GetCount(&endpointCount))) return;
+    if (FAILED(endpoints->GetCount(&endpointCount))) return false;
     for (UINT endpointIndex = 0; endpointIndex < endpointCount; ++endpointIndex) {
         ComPtr<IMMDevice> device;
         if (FAILED(endpoints->Item(endpointIndex, &device)) || !device) continue;
-
         ComPtr<IAudioSessionManager2> manager;
         if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                                    reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
-            continue;
-
+                                    reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager) continue;
         ComPtr<IAudioSessionEnumerator> sessions;
-        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
-
+        if (FAILED(manager->GetSessionEnumerator(&sessions))) continue;
         int count = 0;
         if (FAILED(sessions->GetCount(&count))) continue;
         for (int i = 0; i < count; ++i) {
             ComPtr<IAudioSessionControl> control;
             if (FAILED(sessions->GetSession(i, &control)) || !control) continue;
-
             ComPtr<IAudioSessionControl2> control2;
             if (FAILED(control.As(&control2)) || !control2) continue;
-
             DWORD pid = 0;
             if (FAILED(control2->GetProcessId(&pid)) || pids.count(pid) == 0) continue;
-
             ComPtr<ISimpleAudioVolume> simple;
             if (FAILED(control.As(&simple)) || !simple) continue;
-            simple->SetMasterVolume(std::clamp(volume, 0.f, 1.f), nullptr);
+            if (SUCCEEDED(simple->SetMasterVolume(std::clamp(volume, 0.f, 1.f), nullptr))) applied = true;
         }
     }
+    return applied;
 }
 
 wm::GlobalSystemMediaTransportControlsSession findSpotifySession(
@@ -581,6 +573,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             if (volumeDirty_) {
                 volumeDirty_ = false;
                 volumePending = true;
+                nextVolumeApply = {};
             }
         }
 
@@ -813,10 +806,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     if (!requestActive) lastPublishedState_ = -1;
                 }
 
-                if (requestActive && (volumePending || now >= nextVolumeApply)) {
-                    applySpotifyVolume(volume_.load(std::memory_order_relaxed));
-                    volumePending = false;
-                    nextVolumeApply = now + std::chrono::seconds(2);
+                // Do not alter the Spotify audio session until it confirms this ShadeTube request.
+                // Retry if GSMTC is ready before Windows exposes the corresponding audio session.
+                if (requestActive && confirmedGeneration == request->generation &&
+                    volumePending && now >= nextVolumeApply) {
+                    if (applySpotifyVolume(volume_.load(std::memory_order_relaxed))) volumePending = false;
+                    else nextVolumeApply = now + std::chrono::seconds(2);
                 }
                 static thread_local std::string loggedAppId;
                 if (!appId.empty() && loggedAppId != appId) {
@@ -851,11 +846,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 endedGeneration = request->generation;
                 emitError(request->tag, "Spotify Desktop did not expose a media session within 60 seconds.");
             }
-            if (requestActive && (volumePending || now >= nextVolumeApply)) {
-                applySpotifyVolume(volume_.load(std::memory_order_relaxed));
-                volumePending = false;
-                nextVolumeApply = now + std::chrono::seconds(2);
-            }
+            // Without a confirmed GSMTC session, keep the volume pending; don't touch another Spotify session.
         }
 
         if (shuttingDown) {
