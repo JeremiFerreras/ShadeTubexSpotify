@@ -353,7 +353,8 @@ int Player::remainingPlayable(int limit) const {
 // Asked after a track starts and when the queue runs out; posted so the handler never runs inside a load. A station
 // list is not extended with songs.
 void Player::checkQueueLow() {
-    if (!onQueueLow || repeat_ != RepeatMode::Off || live_) return;
+    // Spotify Soloist owns Autoplay / recommendation decisions; do not mix in ShadeTube's separate radio queue.
+    if (!onQueueLow || repeat_ != RepeatMode::Off || live_ || (remote_ && remote_->handlesAutoplay())) return;
     Dispatcher::post([this, ref = life_.ref()] {
         if (ref.expired() || !onQueueLow || repeat_ != RepeatMode::Off || !current()) return;
         if (remainingPlayable(2) <= 1) onQueueLow();
@@ -392,6 +393,7 @@ void Player::playNext(const Track& track) {
     items_.push_back(track);
     items_.back().queued = true;   // the user's own pick: the queue panel's "Sırada"
     order_.insert(order_.begin() + pos_ + 1, static_cast<int>(items_.size()) - 1);
+    if (remote_) remote_->addToQueue(items_.back());
     dropPrepared();
     notify();
 }
@@ -412,6 +414,7 @@ void Player::enqueue(const std::vector<Track>& tracks) {
         items_.push_back(t);
         items_.back().queued = true;
         order_.insert(order_.begin() + at + added, static_cast<int>(items_.size()) - 1);
+        if (remote_) remote_->addToQueue(items_.back());
         ++added;
     }
     if (added == 0) return;
@@ -435,6 +438,7 @@ int Player::insertAt(int orderIndex, const std::vector<Track>& tracks) {
         items_.push_back(t);
         items_.back().queued = !t.recommended;   // smart shuffle's picks are no user picks
         order_.insert(order_.begin() + at + added, static_cast<int>(items_.size()) - 1);
+        if (remote_) remote_->addToQueue(items_.back());
         ++added;
     }
     if (added == 0) return 0;
@@ -542,6 +546,7 @@ void Player::setShuffle(bool on) {
         rebuildOrder(cur);
         dropPrepared();
     }
+    if (remote_) remote_->setShuffle(on);
     notify();
 }
 
@@ -551,6 +556,7 @@ void Player::setRepeat(RepeatMode mode) {
     Settings::get().repeat = mode;
     Settings::get().markDirty();
     dropPrepared();
+    if (remote_) remote_->setRepeatMode(static_cast<int>(mode));
     notify();
 }
 
@@ -1275,10 +1281,19 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
     const bool loaded = current() && currentTag_ != 0 && status_ != Status::Idle && status_ != Status::Error;
     dropPrepared();
     outStop();
+    if (remote_) remote_->setTrackChangedHandler({});
     remote_ = std::move(output);
     if (remote_) {
         engine_->stop();
         remote_->setEvents(makeEvents());
+        remote_->setTrackChangedHandler([this, ref = life_.ref()](const Track& track, uint64_t tag) {
+            Dispatcher::post([this, ref, track, tag] {
+                if (ref.expired()) return;
+                onRemoteTrackChanged(track, tag);
+            });
+        });
+        remote_->setShuffle(shuffle_);
+        remote_->setRepeatMode(static_cast<int>(repeat_));
     }
     ST_LOG_INFO("player", "output: {}{}", remote_ ? (remote_->requiresStream() ? "cast device" : "Spotify Desktop") : "this PC",
                 loaded ? (wasPlaying && keepPlaying ? ", playing on" : ", paused") : "");
@@ -1289,6 +1304,58 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
     } else if (current() && !live_ && at > 0) {
         pendingSeekMs_ = at;   // a restored / stopped item: play starts it there
     }
+    notify();
+}
+
+// Spotify Soloist may advance by itself (Autoplay / Smart Shuffle). Mirror that choice in ShadeTube's
+// visible queue so the app continues to look and behave like the player that is producing the sound.
+void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
+    if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
+
+    auto sameTrack = [&](const Track& item) {
+        const std::string& wanted = track.spotifyUri.empty() ? track.id : track.spotifyUri;
+        const std::string& existing = item.spotifyUri.empty() ? item.id : item.spotifyUri;
+        return !wanted.empty() && existing == wanted;
+    };
+
+    int slot = -1;
+    for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
+        if (sameTrack(items_[order_[i]])) {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot >= 0) {
+        // Preserve queue flags while refreshing Spotify's live metadata.
+        Track refreshed = track;
+        refreshed.queued = items_[order_[slot]].queued;
+        refreshed.recommended = items_[order_[slot]].recommended;
+        items_[order_[slot]] = std::move(refreshed);
+        pos_ = slot;
+    } else if (pos_ >= 0 && pos_ < static_cast<int>(order_.size()) && sameTrack(items_[order_[pos_]])) {
+        Track refreshed = track;
+        refreshed.queued = items_[order_[pos_]].queued;
+        refreshed.recommended = items_[order_[pos_]].recommended;
+        items_[order_[pos_]] = std::move(refreshed);
+    } else {
+        items_.push_back(track);
+        order_.push_back(static_cast<int>(items_.size()) - 1);
+        pos_ = static_cast<int>(order_.size()) - 1;
+    }
+
+    live_ = false;
+    direct_ = false;
+    currentLocal_ = false;
+    currentCacheKey_.clear();
+    match_.reset();
+    stream_ = {};
+    pendingSeekMs_ = -1;
+    endedAtEnd_ = false;
+    retries_ = 0;
+    failStreak_ = 0;
+
+    if (const Track* currentTrack = current(); currentTrack && onTrackChanged) onTrackChanged(*currentTrack);
     notify();
 }
 
