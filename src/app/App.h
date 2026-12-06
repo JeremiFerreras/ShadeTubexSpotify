@@ -27,9 +27,13 @@ class Smtc;
 struct LaunchOptions {
     bool preview = false;          // --preview: open the shell without launching playback (dev check)
     bool login = false;            // --login: open the Spotify WebView2 login window immediately (dev check)
+#ifndef _WIN32
     std::string download;          // --download "Artist - Title": queue a real download (dev check)
+#endif
     std::wstring openLink;         // --open-link <url>: open a pasted link after startup (app/LinkOpener, dev check)
+#ifndef _WIN32
     std::string playEpisode;       // --play-episode <feed URL>[#n][@sec]: podcast episode n (0 = newest), seek to sec
+#endif
     int screenshotAfterMs = 0;     // --screenshot <ms> <file.png>: capture the window and exit
     std::wstring screenshotPath;
     std::string route;             // --route search|library|settings|nowplaying
