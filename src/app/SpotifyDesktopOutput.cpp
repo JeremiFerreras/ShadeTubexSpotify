@@ -438,6 +438,8 @@ void SpotifyDesktopOutput::clearPreload() {}
 void SpotifyDesktopOutput::enqueue(Command command) {
     {
         std::lock_guard lock(mutex_);
+        // A transport command without an active ShadeTube tag must never target an unrelated Spotify session.
+        if (tag_.load(std::memory_order_acquire) == 0) return;
         commands_.push_back(command);
     }
     wake_.notify_all();

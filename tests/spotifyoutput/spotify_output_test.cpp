@@ -354,19 +354,23 @@ void testRemoteOutputContract() {
     drainUi();
     CHECK(output->skipNextCalls == 1);
 
-    // A manually queued song must beat a Spotify selection of a later context item.
+    // A manually queued song must beat a context song even if shuffle/reordering puts
+    // that ordinary item before the queued slot in ShadeTube's internal order.
     const Track contextFirst = spotifyTrack("spotify:track:9999999999999999999991", "Context first");
     const Track contextLater = spotifyTrack("spotify:track:9999999999999999999992", "Context later");
     const Track manualNext = spotifyTrack("spotify:track:9999999999999999999993", "Manual next");
+    Track reorderedContext = spotifyTrack("spotify:track:9999999999999999999994", "Reordered context");
+    reorderedContext.recommended = true; // inserted context item, not a user queue item
     player.playContext({contextFirst, contextLater}, 0, {"queued-priority", L"Queued priority"});
     drainUi();
     player.enqueue({manualNext});
     drainUi();
-    Track spotifyPickedLater = contextLater;
-    spotifyPickedLater.id = "spotify:external:context-later";
-    spotifyPickedLater.spotifyUri.clear();
+    CHECK(player.insertAt(1, {reorderedContext}) == 1); // place an ordinary context item before Play Next
+    Track spotifyPickedEarlier = reorderedContext;
+    spotifyPickedEarlier.id = "spotify:external:context-earlier";
+    spotifyPickedEarlier.spotifyUri.clear();
     const size_t beforeManualPriority = output->opened.size();
-    output->reportTrackChanged(spotifyPickedLater);
+    output->reportTrackChanged(spotifyPickedEarlier);
     drainUi();
     CHECK(player.current() && player.current()->id == manualNext.id);
     CHECK(output->opened.size() == beforeManualPriority + 1);

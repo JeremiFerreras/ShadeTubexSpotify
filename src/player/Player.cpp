@@ -1410,8 +1410,8 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
 
     int slot = -1;
     int queuedSlot = -1;
-    // Spotify Autoplay and native Next advance through upcoming catalog items. However, an explicit
-    // Play Next / Enqueue from ShadeTube is higher priority even when Spotify picks a later context row.
+    // Spotify Autoplay and native Next may select any upcoming context item. An explicit
+    // Play Next / Enqueue from ShadeTube always has priority, even after shuffle or reordering.
     // Never search played history: recommendations can legitimately repeat songs.
     for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
         const Track& candidate = items_[order_[i]];
@@ -1420,7 +1420,7 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
         if (slot < 0 && sameRemoteTrack(candidate, track)) slot = i;
     }
 
-    if (queuedSlot >= 0 && (slot < 0 || queuedSlot < slot)) {
+    if (queuedSlot >= 0 && queuedSlot != slot) {
         pos_ = queuedSlot;
         loadCurrent(0, true);
         return;
@@ -1450,22 +1450,6 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
         items_[order_[slot]] = std::move(refreshed);
         pos_ = slot;
     } else {
-        // Spotify Autoplay normally wins when the user has merely browsed an album or playlist.
-        // A deliberate "Play Next" / queue addition from ShadeTube remains higher priority.
-        int queuedSlot = -1;
-        for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
-            const Track& candidate = items_[order_[i]];
-            if (candidate.queued && candidate.playable && !skipped(i)) {
-                queuedSlot = i;
-                break;
-            }
-        }
-        if (queuedSlot >= 0) {
-            pos_ = queuedSlot;
-            loadCurrent(0, true);
-            return;
-        }
-
         // Spotify selected a recommendation that ShadeTube cannot reopen by URI. Display it,
         // but don't fabricate an ID or pretend it is a playable catalog item.
         Track external = track;
