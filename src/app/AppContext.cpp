@@ -1021,6 +1021,7 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         items.push_back(std::move(add));
     }
     items.push_back(ui::MenuItem::sep());
+#ifndef _WIN32
     // Local files (Yerel dosyalar) are already on disk: no download / YouTube source; one of them opens its folder.
     const auto isLocal = [](const Track& t) { return t.id.rfind("local:", 0) == 0; };
     std::vector<Track> downloadable;
@@ -1067,6 +1068,7 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         for (auto& it : sync::trackMenuItems(downloadable)) items.push_back(std::move(it));
         items.push_back(ui::MenuItem::sep());
     }
+#endif
     if (!many) {
         if (ctx().library.canLike(track.id)) {
             const bool liked = ctx().library.isLiked(track.id);
