@@ -155,7 +155,7 @@ add_executable(ShadeTube WIN32
     LinkOpener.cpp LinkOpener.h
     Links.cpp Links.h
     $<$<NOT:$<BOOL:${WIN32}>>:LocalFilesPage.cpp>
-    $<$<NOT:$<BOOL:${WIN32}>>:LocalLibrary.cpp> LocalLibrary.h
+    $<$<NOT:$<BOOL:${WIN32}>>:LocalLibrary.cpp> $<$<BOOL:${WIN32}>:LocalLibrarySpotify.cpp> LocalLibrary.h
     LoginWindow.cpp LoginWindow.h
     LyricsFullscreen.cpp LyricsFullscreen.h
     LyricsPicker.cpp LyricsPicker.h
@@ -196,7 +196,7 @@ add_executable(ShadeTube WIN32
     RemoteServer.cpp RemoteServer.h
     RemoteState.cpp RemoteState.h
     $<$<NOT:$<BOOL:${WIN32}>>:PodcastsPage.cpp> PodcastUi.h
-    $<$<NOT:$<BOOL:${WIN32}>>:PodcastsSpotify.cpp> PodcastsSpotify.h
+    $<$<NOT:$<BOOL:${WIN32}>>:PodcastsSpotify.cpp> $<$<BOOL:${WIN32}>:SpotifyShowsSpotify.cpp> PodcastsSpotify.h
     ProfilePage.cpp
     ProxySettings.cpp ProxySettings.h
     Podcasts.cpp Podcasts.h
@@ -268,7 +268,7 @@ add_executable(ShadeTube WIN32
     SongInfo.cpp SongInfo.h
     SongInfoUi.cpp SongInfoUi.h
     $<$<NOT:$<BOOL:${WIN32}>>:VideoMode.cpp> $<$<BOOL:${WIN32}>:VideoModeSpotify.cpp> VideoMode.h
-    $<$<NOT:$<BOOL:${WIN32}>>:VideoView.cpp> VideoView.h
+    VideoView.cpp VideoView.h
     $<$<NOT:$<BOOL:${WIN32}>>:VideoWindow.cpp> VideoWindow.h
     $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideo.cpp> OfficialVideo.h $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideoCache.cpp> OfficialVideoCache.h
     $<$<NOT:$<BOOL:${WIN32}>>:Visualizer.cpp> $<$<BOOL:${WIN32}>:VisualizerSpotify.cpp> Visualizer.h
