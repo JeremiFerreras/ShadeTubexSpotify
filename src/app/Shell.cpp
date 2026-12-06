@@ -13,7 +13,6 @@
 #include "app/DownloadSync.h"
 #endif
 #include "app/DroppedFiles.h"
-#include "app/InternetRadio.h"
 #include "app/LyricsFullscreen.h"
 #include "app/NowPlaying.h"
 #include "app/PlaylistTransfer.h"
@@ -1212,7 +1211,7 @@ PlayerBar::PlayerBar()
     heart_->onClick = [] {
         const auto* t = ctx().player->current();
         if (!t) return;
-        if (radio::isStationId(t->id)) {   // a station: the heart is the radio favorite
+        if (catalog::isRadioId(t->id)) {   // a station: the heart is the radio favorite
             if (const auto* s = radio::store().find(radio::uuidOf(t->id))) radio::store().toggleFavorite(*s);
             return;
         }
@@ -1264,7 +1263,7 @@ void PlayerBar::sync() {
         oldArtist_.setText(artist_.text());
         heartFrom_ = heart_->visible() ? heart_->rect().x : -1.f;
     }
-    live_ = t && radio::isStationId(t->id);
+    live_ = t && catalog::isRadioId(t->id);
     shown_.images = t ? t->album.images : std::vector<catalog::Image>{};
     shown_.live = live_;
     shown_.recommended = t && t->recommended;
@@ -1501,7 +1500,7 @@ void PlayerBar::layout() {
     heart_->setRect({heartX, cy - 16 - 8, 32, 32});
     // No heart for a track that can't be liked (logged in: only Spotify tracks).
     const auto* cur = ctx().player ? ctx().player->current() : nullptr;
-    heart_->setVisible(!nowPlaying_ && cur && (radio::isStationId(cur->id) || ctx().library.canLike(cur->id)));
+    heart_->setVisible(!nowPlaying_ && cur && (catalog::isRadioId(cur->id) || ctx().library.canLike(cur->id)));
     // Cast to device: while a device plays, its name as a pill after the title (a long name trimmed with "…"; without
     // room the lit cast icon beside the volume says it).
     {
@@ -1530,7 +1529,7 @@ bool PlayerBar::onMouseDown(const ui::MouseEvent& e) {
         ctx().player->current()) {
         const auto* t = ctx().player->current();
         if (artRect_.contains(p)) ctx().toggleNowPlaying(true);
-        else if (radio::isStationId(t->id)) ctx().router->navigate({RouteKind::Radio});
+        else if (catalog::isRadioId(t->id)) ctx().router->navigate({RouteKind::Radio});
 #ifndef _WIN32
         else if (catalog::isPodcastId(t->id)) openEpisodeShow(*t);
 #endif
@@ -1540,7 +1539,7 @@ bool PlayerBar::onMouseDown(const ui::MouseEvent& e) {
     if (e.button == ui::MouseButton::Right && infoRect_.contains(p)) {
         if (const auto* t = ctx().player->current()) {
 #ifndef _WIN32
-            if (radio::isStationId(t->id)) showStationMenu(*t, e.windowPos);
+            if (catalog::isRadioId(t->id)) showStationMenu(*t, e.windowPos);
             else
 #endif
                 showTrackMenu({*t}, e.windowPos);
@@ -1748,7 +1747,7 @@ void QueuePanel::saveAsPlaylist() {
     if (!p || p->currentOrderIndex() < 0) return;
     std::vector<catalog::Track> tracks;
     for (int i = p->currentOrderIndex(); i < static_cast<int>(p->order().size()); ++i)
-        if (const auto& t = p->items()[p->order()[i]]; !radio::isStationId(t.id) && !catalog::isPodcastId(t.id)) {
+        if (const auto& t = p->items()[p->order()[i]]; !catalog::isRadioId(t.id) && !catalog::isPodcastId(t.id)) {
             tracks.push_back(t);   // songs only
             tracks.back().queued = tracks.back().recommended = false;
         }
@@ -1783,7 +1782,7 @@ void QueuePanel::sync() {
     }
     // "12 · 34 DK": upcoming tracks · their minutes; stations have no length: "12 İSTASYON".
     const auto* cur = p ? p->current() : nullptr;
-    const bool stations = cur && radio::isStationId(cur->id);
+    const bool stations = cur && catalog::isRadioId(cur->id);
     meta_.setText(stations ? toUpperTr(i18n::plural(L"{} istasyon", count))
                            : i18n::format(tr(L"{} · {} DK"), {std::to_wstring(count), std::to_wstring(remaining / 60000)}));
     // "Kuyruğu kaydet" makes a playlist of songs: not for a list of stations.
@@ -2153,7 +2152,7 @@ void QueuePanel::paint(Canvas& c) {
         const float alpha = (blocked || snoozedUntil > 0 || filters::explicitSkipped(t)) && !current ? 0.38f : 1.f;
         const float art = current ? 48.f : Settings::get().compactLists ? 28.f : 36.f;
         const Rect artR{x, rr.cy() - art * 0.5f, art, art};
-        const bool station = radio::isStationId(t.id);
+        const bool station = catalog::isRadioId(t.id);
         if (station) drawStationArt(c, t.album.images, artR, gfx::radii().art, current ? Priority::High : Priority::Normal);
         else drawArtwork(c, t.album.images, artR, gfx::radii().art, Placeholder::Album, false, current ? Priority::High : Priority::Normal);
         if (alpha < 1) c.fillRect(artR, col.bgBase.withAlpha(0.6f));
