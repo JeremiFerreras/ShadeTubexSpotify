@@ -1006,6 +1006,15 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                                     stream.processId, peak);
                         stream.loggedFirstSignal = true;
                     }
+                    // This check belongs on the packet path, not only on WAIT_TIMEOUT:
+                    // a continuously signalled (but silent) stream may never time out.
+                    if (!stream.loggedFirstSignal && !stream.loggedSilence &&
+                        std::chrono::steady_clock::now() - captureStartedAt >= std::chrono::seconds(3)) {
+                        ST_LOG_WARN("visualizer", "Spotify process-loopback tree PID {} is delivering packets but no "
+                                                  "sample has exceeded 0.001 (packets {}, silent {}, max peak {:.5f})",
+                                    stream.processId, stream.packetCount, stream.silentPacketCount, stream.maxPeak);
+                        stream.loggedSilence = true;
+                    }
                     stream.maxPeak = std::max(stream.maxPeak, peak);
                 }
 
