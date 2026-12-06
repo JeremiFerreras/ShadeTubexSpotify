@@ -5,7 +5,7 @@
 // directly; the store functions are UI-thread only.
 //
 // Shelves are named by stable ids the page gives them ("pinned", "recent", "smart", "spotify:<section uri>",
-// "ytm:<title>", "mb:artists"...). The page builds its shelves in their natural order and asks arrange() where each
+// "mb:artists"...). The page builds its shelves in their natural order and asks arrange() where each
 // goes: the ones the user placed keep the user's order, a shelf the layout has never seen (a new feature's shelf, one of
 // Spotify's personalized shelves with a new id) shows up right after its natural predecessor. Ids that are not on the
 // page right now keep their place in the saved order, so a shelf that comes and goes (Yeni çıkanlar) returns where the
