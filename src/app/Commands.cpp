@@ -125,16 +125,20 @@ bool builtin(std::string_view id) {
     if (id == "go-home") return navigate(RouteKind::Home);
     if (id == "go-library") return navigate(RouteKind::Library);
     if (id == "go-liked") return navigate(RouteKind::Liked);
+#ifndef _WIN32
     if (id == "go-downloads") return navigate(RouteKind::Downloads);
     if (id == "go-local") return navigate(RouteKind::LocalFiles);
     if (id == "go-radio") return navigate(RouteKind::Radio);
+#endif
     if (id == "go-stats") return navigate(RouteKind::Stats);
     if (id == "go-new-releases") return navigate(RouteKind::NewReleases);
     if (id == "settings") return navigate(RouteKind::Settings);
+#ifndef _WIN32
     if (id == "import-playlist") {
         transfer::importFromFile();
         return true;
     }
+#endif
 
     if (id == "queue") return ctx().toggleQueue && (ctx().toggleQueue(true), true);
     if (id == "friend-activity") return ctx().toggleFriendActivity && (ctx().toggleFriendActivity(), true);
