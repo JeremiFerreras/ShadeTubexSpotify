@@ -251,7 +251,7 @@ add_executable(ShadeTube WIN32
     SyncRules.cpp SyncRules.h
     SystemOpen.cpp SystemOpen.h     # URLs / files / folders to the desktop (ShellExecuteW; SystemOpen_linux.cpp)
     SystemSettings.cpp
-    TagEditor.cpp TagEditor.h
+    $<$<NOT:$<BOOL:${WIN32}>>:TagEditor.cpp> TagEditor.h
     ThemeStore.cpp ThemeStore.h
     ThemeStudio.cpp ThemeStudio.h
     ThemeStudioUi.cpp
