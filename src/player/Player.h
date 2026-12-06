@@ -105,6 +105,9 @@ public:
     bool usesRemoteOutput() const { return static_cast<bool>(remote_); }
 
     int64_t positionMs() const;
+    // Position actually heard at the current QPC time, sampled together with the output's track tag.
+    // Used by synchronized content (lyrics) to avoid combining position/tag from different polls.
+    int64_t heardPositionMs() const;
     int64_t durationMs() const;
     float bufferedFraction() const;
     bool spectrum(float* bands, int count) const { return !remote_ && engine_->spectrum(bands, count); }

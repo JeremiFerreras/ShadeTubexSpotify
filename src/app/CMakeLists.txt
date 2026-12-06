@@ -271,7 +271,7 @@ add_executable(ShadeTube WIN32
     VideoView.cpp VideoView.h
     $<$<NOT:$<BOOL:${WIN32}>>:VideoWindow.cpp> VideoWindow.h
     $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideo.cpp> OfficialVideo.h $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideoCache.cpp> OfficialVideoCache.h
-    $<$<NOT:$<BOOL:${WIN32}>>:Visualizer.cpp> $<$<BOOL:${WIN32}>:VisualizerSpotify.cpp> Visualizer.h
+    Visualizer.cpp Visualizer.h
     ${ST_APP_MANIFEST}
     ${CMAKE_CURRENT_BINARY_DIR}/resources.rc
 )

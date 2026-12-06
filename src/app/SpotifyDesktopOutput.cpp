@@ -13,6 +13,7 @@
 #include <ksmedia.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
+#include <wrl/ftm.h>
 #include <wrl/implements.h>
 
 #include <winrt/base.h>
@@ -267,7 +268,7 @@ std::string mediaKey(const std::string& title, const std::string& artist, const 
 
 class ProcessLoopbackActivation final
     : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-                                          IActivateAudioInterfaceCompletionHandler> {
+                                          Microsoft::WRL::FtmBase, IActivateAudioInterfaceCompletionHandler> {
 public:
     HRESULT RuntimeClassInitialize() noexcept {
         event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -317,15 +318,26 @@ private:
     ComPtr<IAudioClient> audioClient_;
 };
 
-DWORD spotifyProcessTreeRootId() {
-    struct ProcessInfo {
-        DWORD parent = 0;
-    };
+DWORD windowsBuildNumber() {
+    // GetVersionEx can be manifest-limited; RtlGetVersion reports the actual OS build.
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto getVersion = ntdll
+        ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"))
+        : nullptr;
+    if (!getVersion) return 0;
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof(version);
+    return getVersion(&version) == 0 ? version.dwBuildNumber : 0;
+}
+
+std::vector<DWORD> spotifyActiveRenderProcessTreeRoots() {
+    struct ProcessInfo { DWORD parent = 0; };
     std::unordered_map<DWORD, ProcessInfo> processes;
     std::unordered_set<DWORD> spotifyPids;
 
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    if (snapshot == INVALID_HANDLE_VALUE) return {};
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
     if (Process32FirstW(snapshot, &entry)) {
@@ -336,8 +348,10 @@ DWORD spotifyProcessTreeRootId() {
         } while (Process32NextW(snapshot, &entry));
     }
     CloseHandle(snapshot);
-    if (spotifyPids.empty()) return 0;
+    if (spotifyPids.empty()) return {};
 
+    // Process-loopback captures one PID and its descendants. Find every distinct Spotify
+    // process-tree root that has an active render session, not merely the first session PID.
     auto rootFor = [&](DWORD processId) {
         std::unordered_set<DWORD> visited;
         while (processId && visited.insert(processId).second) {
@@ -348,52 +362,46 @@ DWORD spotifyProcessTreeRootId() {
         return processId;
     };
 
-    // Prefer the Spotify process which owns a currently active render session, then walk up to
-    // its top-level Spotify.exe so INCLUDE_TARGET_PROCESS_TREE also catches Spotify's renderer children.
+    std::vector<DWORD> activeRoots;
     ComPtr<IMMDeviceEnumerator> devices;
-    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                   IID_PPV_ARGS(&devices))) && devices) {
-        ComPtr<IMMDeviceCollection> endpoints;
-        if (SUCCEEDED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) && endpoints) {
-            UINT endpointCount = 0;
-            if (SUCCEEDED(endpoints->GetCount(&endpointCount))) {
-                for (UINT i = 0; i < endpointCount; ++i) {
-                    ComPtr<IMMDevice> endpoint;
-                    if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) continue;
-                    ComPtr<IAudioSessionManager2> manager;
-                    if (FAILED(endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                                                  reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
-                        continue;
-                    ComPtr<IAudioSessionEnumerator> sessions;
-                    if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
-                    int sessionCount = 0;
-                    if (FAILED(sessions->GetCount(&sessionCount))) continue;
-                    for (int j = 0; j < sessionCount; ++j) {
-                        ComPtr<IAudioSessionControl> control;
-                        if (FAILED(sessions->GetSession(j, &control)) || !control) continue;
-                        AudioSessionState state{};
-                        if (FAILED(control->GetState(&state)) || state != AudioSessionStateActive) continue;
-                        ComPtr<IAudioSessionControl2> control2;
-                        if (FAILED(control.As(&control2)) || !control2) continue;
-                        DWORD pid = 0;
-                        if (SUCCEEDED(control2->GetProcessId(&pid)) && spotifyPids.contains(pid))
-                            return rootFor(pid);
-                    }
-                }
-            }
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&devices))) || !devices)
+        return activeRoots;
+
+    ComPtr<IMMDeviceCollection> endpoints;
+    if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) || !endpoints)
+        return activeRoots;
+
+    UINT endpointCount = 0;
+    if (FAILED(endpoints->GetCount(&endpointCount))) return activeRoots;
+    for (UINT i = 0; i < endpointCount; ++i) {
+        ComPtr<IMMDevice> endpoint;
+        if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) continue;
+        ComPtr<IAudioSessionManager2> manager;
+        if (FAILED(endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
+            continue;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
+        int sessionCount = 0;
+        if (FAILED(sessions->GetCount(&sessionCount))) continue;
+        for (int j = 0; j < sessionCount; ++j) {
+            ComPtr<IAudioSessionControl> control;
+            if (FAILED(sessions->GetSession(j, &control)) || !control) continue;
+            AudioSessionState state{};
+            if (FAILED(control->GetState(&state)) || state != AudioSessionStateActive) continue;
+            ComPtr<IAudioSessionControl2> control2;
+            if (FAILED(control.As(&control2)) || !control2) continue;
+            DWORD pid = 0;
+            if (FAILED(control2->GetProcessId(&pid)) || !spotifyPids.contains(pid)) continue;
+            const DWORD root = rootFor(pid);
+            if (root && std::find(activeRoots.begin(), activeRoots.end(), root) == activeRoots.end())
+                activeRoots.push_back(root);
         }
     }
-
-    // A newly started Spotify process may not have exposed its audio session yet. Choose its root
-    // process and let the process-loopback stream begin with silence until Spotify renders audio.
-    for (const DWORD pid : spotifyPids) {
-        const auto it = processes.find(pid);
-        if (it != processes.end() && !spotifyPids.contains(it->second.parent))
-            return pid;
-    }
-    return rootFor(*spotifyPids.begin());
+    std::sort(activeRoots.begin(), activeRoots.end());
+    return activeRoots;
 }
-
 HRESULT activateSpotifyProcessLoopback(DWORD processId, ComPtr<IAudioClient>& client) {
     if (processId == 0) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 
@@ -407,12 +415,13 @@ HRESULT activateSpotifyProcessLoopback(DWORD processId, ComPtr<IAudioClient>& cl
     activation.blob.cbSize = sizeof(params);
     activation.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
 
-    auto handler = Microsoft::WRL::Make<ProcessLoopbackActivation>();
-    if (!handler) return E_OUTOFMEMORY;
+    ComPtr<ProcessLoopbackActivation> handler;
+    HRESULT hr = Microsoft::WRL::MakeAndInitialize<ProcessLoopbackActivation>(&handler);
+    if (FAILED(hr) || !handler) return FAILED(hr) ? hr : E_OUTOFMEMORY;
 
     ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
-    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
-                                              &activation, handler.Get(), &operation);
+    hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+                                     &activation, handler.Get(), &operation);
     if (FAILED(hr)) return hr;
     return handler->wait(client);
 }
@@ -546,14 +555,22 @@ SpotifyDesktopOutput::~SpotifyDesktopOutput() {
 }
 
 void SpotifyDesktopOutput::setEvents(audio::EngineEvents events) {
-    std::lock_guard lock(mutex_);
-    events_ = std::move(events);
+    {
+        std::lock_guard lock(mutex_);
+        events_ = std::move(events);
+    }
+    callbackGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    wake_.notify_all();
 }
 
 void SpotifyDesktopOutput::setTrackChangedHandler(
     std::function<void(const catalog::Track&, uint64_t)> handler) {
-    std::lock_guard lock(mutex_);
-    trackChangedHandler_ = std::move(handler);
+    {
+        std::lock_guard lock(mutex_);
+        trackChangedHandler_ = std::move(handler);
+    }
+    callbackGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    wake_.notify_all();
 }
 
 void SpotifyDesktopOutput::setPlaybackModesChangedHandler(std::function<void(bool, int)> handler) {
@@ -676,8 +693,12 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
         {
             std::lock_guard lock(mutex_);
             if (request_ && request_->generation == request.generation) request_.reset();
+            tag_.store(0, std::memory_order_release);
+            playing_.store(false, std::memory_order_relaxed);
+            positionBaseMs_.store(0, std::memory_order_relaxed);
+            durationMs_.store(0, std::memory_order_relaxed);
+            positionAt_ = std::chrono::steady_clock::now();
         }
-        tag_.store(0, std::memory_order_release);
         emitError(source.tag, "Spotify Desktop could not open the track URI. Check that the official Spotify app is installed.");
         return;
     }
@@ -705,10 +726,11 @@ void SpotifyDesktopOutput::play() { enqueue({CommandType::Play, 0}); }
 void SpotifyDesktopOutput::pause() { enqueue({CommandType::Pause, 0}); }
 
 void SpotifyDesktopOutput::stop() {
-    const uint64_t oldTag = tag_.exchange(0, std::memory_order_acq_rel);
+    uint64_t oldTag = 0;
     {
         std::lock_guard lock(mutex_);
-        // Keep the position, its timestamp and playing flag as one coherent snapshot for the lyrics clock.
+        oldTag = tag_.exchange(0, std::memory_order_acq_rel);
+        // Keep the tag, position, timestamp, duration and playing flag on one coherent clock snapshot.
         playing_.store(false, std::memory_order_relaxed);
         positionBaseMs_.store(0, std::memory_order_relaxed);
         positionAt_ = std::chrono::steady_clock::now();
@@ -757,6 +779,7 @@ int64_t SpotifyDesktopOutput::positionMs() const {
 }
 
 int64_t SpotifyDesktopOutput::durationMs() const {
+    std::lock_guard lock(mutex_);
     return durationMs_.load(std::memory_order_relaxed);
 }
 
@@ -796,6 +819,18 @@ void SpotifyDesktopOutput::setLoopbackCaptureActive(bool enabled) {
 }
 
 void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
+    const DWORD build = windowsBuildNumber();
+    // Microsoft documents process-loopback as requiring build 20348+, but the official sample
+    // has also been reported working on Windows 10 22H2 (19045). Warn, then test activation
+    // and trust the actual HRESULT rather than rejecting a possibly backported implementation.
+    if (build == 0) {
+        ST_LOG_WARN("visualizer", "Could not determine Windows build before process-loopback activation");
+    } else if (build < 20348) {
+        ST_LOG_WARN("visualizer", "Windows build {} is below the documented process-loopback minimum 20348; "
+                                  "attempting activation anyway because support may be backported",
+                    build);
+    }
+
     const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) {
         ST_LOG_WARN("visualizer", "Process-loopback COM initialization failed: 0x{:08X}",
@@ -804,124 +839,231 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
     }
     const bool uninitializeCom = SUCCEEDED(comResult);
 
-    bool loggedCaptureFailure = false;
-    DWORD activeProcessId = 0;
+    struct ProcessCapture {
+        DWORD processId = 0;
+        ComPtr<IAudioClient> client;
+        ComPtr<IAudioCaptureClient> capture;
+        HANDLE event = nullptr;
+        bool started = false;
+        WAVEFORMATEX format{};
+        bool loggedFirstPacket = false;
+        bool loggedFirstSignal = false;
+        bool loggedSilence = false;
+        uint64_t packetCount = 0;
+        uint64_t silentPacketCount = 0;
+        float maxPeak = 0.f;
+    };
+
+    bool loggedNoSpotifyRenderSession = false;
+    bool loggedStartFailure = false;
     while (!stop.stop_requested()) {
-        const DWORD processId = spotifyProcessTreeRootId();
-        if (processId == 0) {
-            if (!loggedCaptureFailure) {
-                ST_LOG_WARN("visualizer", "Spotify process not found for process-loopback capture");
-                loggedCaptureFailure = true;
+        const std::vector<DWORD> processRoots = spotifyActiveRenderProcessTreeRoots();
+        if (processRoots.empty()) {
+            if (!loggedNoSpotifyRenderSession) {
+                ST_LOG_WARN("visualizer", "Spotify has no active Windows render-session process tree yet; "
+                                          "waiting before starting process-loopback capture");
+                loggedNoSpotifyRenderSession = true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(350));
             continue;
         }
 
-        ComPtr<IAudioClient> client;
-        HRESULT hr = activateSpotifyProcessLoopback(processId, client);
-        if (SUCCEEDED(hr) && client) {
-            WAVEFORMATEX* format = nullptr;
-            hr = client->GetMixFormat(&format);
-            HANDLE event = nullptr;
-            ComPtr<IAudioCaptureClient> capture;
-            bool started = false;
-            if (SUCCEEDED(hr) && format) {
-                event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-                if (!event) hr = HRESULT_FROM_WIN32(GetLastError());
-            }
-            if (SUCCEEDED(hr) && format && event) {
-                constexpr REFERENCE_TIME kLoopbackBuffer = 40 * 10'000;
-                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                                            AUDCLNT_STREAMFLAGS_NOPERSIST,
-                                        kLoopbackBuffer, 0, format, nullptr);
-            }
-            if (SUCCEEDED(hr) && event) hr = client->SetEventHandle(event);
-            if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
-            bool isFloat = false;
-            if (SUCCEEDED(hr) && (!format || !loopbackFormatIsFloat(format, isFloat) ||
-                                  format->nChannels == 0 || format->nBlockAlign == 0))
-                hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
-            if (SUCCEEDED(hr)) {
-                hr = client->Start();
-                started = SUCCEEDED(hr);
+        std::vector<ProcessCapture> streams;
+        streams.reserve(std::min<size_t>(processRoots.size(), MAXIMUM_WAIT_OBJECTS));
+        for (const DWORD processId : processRoots) {
+            if (streams.size() >= MAXIMUM_WAIT_OBJECTS) {
+                ST_LOG_WARN("visualizer", "Spotify exposed more than {} active render process trees; "
+                                          "additional trees will not be captured", MAXIMUM_WAIT_OBJECTS);
+                break;
             }
 
-            if (SUCCEEDED(hr) && started) {
-                visualizerSpectrum_.setSampleRate(format->nSamplesPerSec);
-                ST_LOG_INFO("visualizer", "Spotify process-loopback active: PID {} (process tree), {} Hz, {} channels",
-                            processId, format->nSamplesPerSec, format->nChannels);
-                loggedCaptureFailure = false;
-                activeProcessId = processId;
-                std::vector<float> mono;
-                auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-                while (!stop.stop_requested()) {
-                    const DWORD wait = WaitForSingleObject(event, 100);
-                    if (wait == WAIT_TIMEOUT) {
-                        // Spotify can be relaunched while ShadeTube stays open. Check periodically
-                        // and rebind to its new process tree without enumerating sessions every 100 ms.
-                        const auto now = std::chrono::steady_clock::now();
-                        if (now >= nextProcessCheck) {
-                            nextProcessCheck = now + std::chrono::seconds(2);
-                            const DWORD currentProcessId = spotifyProcessTreeRootId();
-                            if (currentProcessId != 0 && currentProcessId != activeProcessId) {
-                                hr = HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED);
-                                break;
-                            }
+            ProcessCapture stream;
+            stream.processId = processId;
+            const char* failedStage = "ActivateAudioInterfaceAsync";
+            HRESULT hr = activateSpotifyProcessLoopback(processId, stream.client);
+            if (SUCCEEDED(hr) && !stream.client) hr = E_NOINTERFACE;
+            if (SUCCEEDED(hr) && stream.client) {
+                // The process-loopback virtual endpoint does not reliably implement GetMixFormat.
+                // Follow Microsoft's ApplicationLoopback sample: request known PCM and let the
+                // audio engine convert Spotify's render stream into it.
+                stream.format.wFormatTag = WAVE_FORMAT_PCM;
+                stream.format.nChannels = 2;
+                stream.format.nSamplesPerSec = 44100;
+                stream.format.wBitsPerSample = 16;
+                stream.format.nBlockAlign = stream.format.nChannels * stream.format.wBitsPerSample / 8;
+                stream.format.nAvgBytesPerSec = stream.format.nSamplesPerSec * stream.format.nBlockAlign;
+
+                stream.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                failedStage = "CreateEventW";
+                if (!stream.event) hr = HRESULT_FROM_WIN32(GetLastError());
+                if (SUCCEEDED(hr)) {
+                    // Match Microsoft's ApplicationLoopback sample flags exactly. NOPERSIST is
+                    // a rendering-session persistence flag and is rejected for this loopback
+                    // capture stream with AUDCLNT_E_INVALID_STREAM_FLAG (0x88890021).
+                    failedStage = "IAudioClient::Initialize";
+                    // Shared-mode event-driven WASAPI streams require both duration parameters to be zero.
+                    hr = stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                                   AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                                                       AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                                                   0, 0, &stream.format, nullptr);
+                }
+                if (SUCCEEDED(hr)) {
+                    failedStage = "IAudioClient::SetEventHandle";
+                    hr = stream.client->SetEventHandle(stream.event);
+                }
+                if (SUCCEEDED(hr)) {
+                    failedStage = "IAudioClient::GetService";
+                    hr = stream.client->GetService(IID_PPV_ARGS(&stream.capture));
+                }
+                if (SUCCEEDED(hr)) {
+                    failedStage = "IAudioClient::Start";
+                    hr = stream.client->Start();
+                    stream.started = SUCCEEDED(hr);
+                }
+            }
+            if (SUCCEEDED(hr) && stream.started) {
+                visualizerSpectrum_.setSampleRate(44100);
+                ST_LOG_INFO("visualizer", "Spotify process-loopback active: tree root PID {} plus children, "
+                                          "44100 Hz PCM; capturing {} active Spotify process tree(s)",
+                            processId, processRoots.size());
+                streams.push_back(std::move(stream));
+                loggedStartFailure = false;
+            } else {
+                ST_LOG_WARN("visualizer", "Spotify process-loopback could not start for tree root PID {} at {} "
+                                          "(HRESULT 0x{:08X})", processId, failedStage, static_cast<uint32_t>(hr));
+                if (stream.started && stream.client) stream.client->Stop();
+                if (stream.event) CloseHandle(stream.event);
+            }
+        }
+
+        if (streams.empty()) {
+            if (!loggedStartFailure) {
+                ST_LOG_WARN("visualizer", "No Spotify process-loopback stream could be started; retrying");
+                loggedStartFailure = true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            continue;
+        }
+
+        std::vector<HANDLE> events;
+        events.reserve(streams.size());
+        for (const auto& stream : streams) events.push_back(stream.event);
+
+        auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        const auto captureStartedAt = std::chrono::steady_clock::now();
+        bool loggedNoPackets = false;
+        bool rebind = false;
+        HRESULT captureError = S_OK;
+        std::vector<float> mono;
+
+        while (!stop.stop_requested()) {
+            const DWORD wait = WaitForMultipleObjects(static_cast<DWORD>(events.size()), events.data(),
+                                                      FALSE, 100);
+            if (wait == WAIT_TIMEOUT) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!loggedNoPackets && now - captureStartedAt >= std::chrono::seconds(3)) {
+                    for (const auto& stream : streams) {
+                        if (stream.packetCount == 0) {
+                            ST_LOG_WARN("visualizer", "Spotify process-loopback tree PID {} has not delivered "
+                                                      "an audio packet after 3 seconds",
+                                        stream.processId);
+                        } else if (!stream.loggedFirstSignal) {
+                            ST_LOG_WARN("visualizer", "Spotify process-loopback tree PID {} has packets but only "
+                                                      "silent/near-silent samples (packets {}, silent {}, max peak {:.5f})",
+                                        stream.processId, stream.packetCount, stream.silentPacketCount, stream.maxPeak);
                         }
-                        continue;
                     }
-                    if (wait != WAIT_OBJECT_0) {
-                        hr = HRESULT_FROM_WIN32(GetLastError());
+                    loggedNoPackets = true;
+                }
+                if (now >= nextProcessCheck) {
+                    nextProcessCheck = now + std::chrono::seconds(2);
+                    if (spotifyActiveRenderProcessTreeRoots() != processRoots) {
+                        rebind = true;
                         break;
                     }
-
-                    UINT32 packetFrames = 0;
-                    hr = capture->GetNextPacketSize(&packetFrames);
-                    if (FAILED(hr)) break;
-                    while (packetFrames > 0 && !stop.stop_requested()) {
-                        BYTE* data = nullptr;
-                        UINT32 frames = 0;
-                        DWORD flags = 0;
-                        hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
-                        if (FAILED(hr)) break;
-                        if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
-                            visualizerSpectrum_.pushSilence(frames);
-                        } else if (decodeLoopbackMono(data, frames, format, mono)) {
-                            visualizerSpectrum_.push(mono.data(), mono.size(), 1);
-                        } else {
-                            hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
-                        }
-                        if (SUCCEEDED(hr) && frames > 0) {
-                            visualizerLastSampleMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_release);
-                        }
-                        const HRESULT releaseResult = capture->ReleaseBuffer(frames);
-                        if (FAILED(hr) || FAILED(releaseResult)) {
-                            if (SUCCEEDED(hr)) hr = releaseResult;
-                            break;
-                        }
-                        hr = capture->GetNextPacketSize(&packetFrames);
-                        if (FAILED(hr)) break;
-                    }
-                    if (FAILED(hr)) break;
                 }
-                client->Stop();
-                started = false;
+                continue;
             }
 
-            if (started) client->Stop();
-            if (event) CloseHandle(event);
-            if (format) CoTaskMemFree(format);
+            if (wait < WAIT_OBJECT_0 ||
+                wait >= WAIT_OBJECT_0 + static_cast<DWORD>(streams.size())) {
+                captureError = wait == WAIT_FAILED ? HRESULT_FROM_WIN32(GetLastError()) : E_UNEXPECTED;
+                break;
+            }
+
+            ProcessCapture& stream = streams[wait - WAIT_OBJECT_0];
+            UINT32 packetFrames = 0;
+            captureError = stream.capture->GetNextPacketSize(&packetFrames);
+            if (FAILED(captureError)) break;
+            while (packetFrames > 0 && !stop.stop_requested()) {
+                BYTE* data = nullptr;
+                UINT32 frames = 0;
+                DWORD flags = 0;
+                captureError = stream.capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+                if (FAILED(captureError)) break;
+
+                float peak = 0.f;
+                ++stream.packetCount;
+                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
+                    ++stream.silentPacketCount;
+                    visualizerSpectrum_.pushSilence(frames);
+                } else if (decodeLoopbackMono(data, frames, &stream.format, mono)) {
+                    for (const float sample : mono) peak = std::max(peak, std::fabs(sample));
+                    visualizerSpectrum_.push(mono.data(), mono.size(), 1);
+                    stream.maxPeak = std::max(stream.maxPeak, peak);
+                } else {
+                    captureError = AUDCLNT_E_UNSUPPORTED_FORMAT;
+                }
+
+                if (SUCCEEDED(captureError) && frames > 0) {
+                    visualizerLastSampleMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_release);
+                    if (!stream.loggedFirstPacket) {
+                        ST_LOG_INFO("visualizer", "Spotify process-loopback first packet: PID {}, {} frames, flags 0x{:08X}, peak {:.4f}",
+                                    stream.processId, frames, flags, peak);
+                        stream.loggedFirstPacket = true;
+                    }
+                    if (!stream.loggedFirstSignal && peak > 0.001f) {
+                        ST_LOG_INFO("visualizer", "Spotify process-loopback received non-silent audio from PID {}: peak {:.4f}",
+                                    stream.processId, peak);
+                        stream.loggedFirstSignal = true;
+                    }
+                    // This check belongs on the packet path, not only on WAIT_TIMEOUT:
+                    // a continuously signalled (but silent) stream may never time out.
+                    if (!stream.loggedFirstSignal && !stream.loggedSilence &&
+                        std::chrono::steady_clock::now() - captureStartedAt >= std::chrono::seconds(3)) {
+                        ST_LOG_WARN("visualizer", "Spotify process-loopback tree PID {} is delivering packets but no "
+                                                  "sample has exceeded 0.001 (packets {}, silent {}, max peak {:.5f})",
+                                    stream.processId, stream.packetCount, stream.silentPacketCount, stream.maxPeak);
+                        stream.loggedSilence = true;
+                    }
+                    stream.maxPeak = std::max(stream.maxPeak, peak);
+                }
+
+                const HRESULT releaseResult = stream.capture->ReleaseBuffer(frames);
+                if (FAILED(captureError) || FAILED(releaseResult)) {
+                    if (SUCCEEDED(captureError)) captureError = releaseResult;
+                    break;
+                }
+                captureError = stream.capture->GetNextPacketSize(&packetFrames);
+                if (FAILED(captureError)) break;
+            }
+            if (FAILED(captureError)) break;
         }
 
-        if (!stop.stop_requested() && !loggedCaptureFailure) {
-            ST_LOG_WARN("visualizer", "Spotify process-loopback capture unavailable (HRESULT 0x{:08X}); "
-                                     "system audio will not be used as a fallback",
-                        static_cast<uint32_t>(hr));
-            loggedCaptureFailure = true;
+        for (auto& stream : streams) {
+            if (stream.started && stream.client) stream.client->Stop();
+            if (stream.event) CloseHandle(stream.event);
         }
-        if (!stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(350));
+
+        if (stop.stop_requested()) break;
+        if (FAILED(captureError)) {
+            ST_LOG_WARN("visualizer", "Spotify process-loopback stream failed (HRESULT 0x{:08X}); reopening active process trees",
+                        static_cast<uint32_t>(captureError));
+        } else if (rebind) {
+            ST_LOG_INFO("visualizer", "Spotify active render process trees changed; rebinding process-loopback capture");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
 
     if (uninitializeCom) CoUninitialize();
@@ -935,10 +1077,25 @@ void SpotifyDesktopOutput::setVisualizerCaptureEnabled(bool enabled) {
 
 audio::AudioEngine::Clock SpotifyDesktopOutput::clock() const {
     audio::AudioEngine::Clock result;
-    result.tag = currentTag();
-    result.posMs = static_cast<double>(positionMs());
+    std::lock_guard lock(mutex_);
+
+    // Read every part of the clock from the same GSMTC poll. Otherwise the player bar / lyrics
+    // can pair the new position with the previous poll's playing flag or track tag.
+    const auto now = std::chrono::steady_clock::now();
+    const bool isPlaying = playing_.load(std::memory_order_relaxed);
+    int64_t position = positionBaseMs_.load(std::memory_order_relaxed);
+    if (isPlaying) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - positionAt_).count();
+        position += std::max<int64_t>(0, elapsed);
+    }
+
+    const int64_t duration = durationMs_.load(std::memory_order_relaxed);
+    if (duration > 0) position = std::min(position, duration);
+    result.tag = tag_.load(std::memory_order_acquire);
+    result.posMs = static_cast<double>(std::max<int64_t>(0, position));
     result.atMs = audio::AudioEngine::qpcNowMs();
-    result.rate = playing_.load(std::memory_order_relaxed) ? 1.0 : 0.0;
+    result.rate = isPlaying ? 1.0 : 0.0;
     return result;
 }
 
@@ -992,6 +1149,13 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     std::deque<Command> pendingCommands;
     uint64_t handledVisualizerRequestGeneration =
         visualizerRequestGeneration_.load(std::memory_order_acquire);
+    uint64_t handledCallbackGeneration = callbackGeneration_.load(std::memory_order_acquire);
+    // Spotify can be started from its own UI or already be playing when ShadeTube opens.
+    // Give such a session a reserved tag range so its events cannot collide with Player's
+    // monotonically increasing request tags.
+    uint64_t passiveTag = 0;
+    uint64_t passiveTagCounter = 0;
+    std::string passiveMedia;
 
     while (!stop.stop_requested()) {
         std::deque<Command> freshCommands;
@@ -1006,7 +1170,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             wake_.wait_for(lock, pollInterval, [&] {
                 return stop.stop_requested() || !commands_.empty() || volumeDirty_ ||
                    visualizerRequestGeneration_.load(std::memory_order_acquire) !=
-                       handledVisualizerRequestGeneration;
+                       handledVisualizerRequestGeneration ||
+                   callbackGeneration_.load(std::memory_order_acquire) != handledCallbackGeneration;
             });
             if (stop.stop_requested()) break;
             freshCommands = std::move(commands_);
@@ -1030,8 +1195,22 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         std::deque<Command> commands = std::move(pendingCommands);
         commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
         const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
+        if (requestActive || (passiveTag != 0 && tag_.load(std::memory_order_acquire) != passiveTag)) {
+            passiveTag = 0;
+            passiveMedia.clear();
+        }
         const uint64_t visualizerRequestGeneration =
             visualizerRequestGeneration_.load(std::memory_order_acquire);
+        const uint64_t callbackGeneration = callbackGeneration_.load(std::memory_order_acquire);
+        if (callbackGeneration != handledCallbackGeneration) {
+            handledCallbackGeneration = callbackGeneration;
+            if (passiveTag != 0) {
+                // The session may have been discovered before Player installed its handlers.
+                // Clearing these markers makes the current track and state publish again below.
+                passiveMedia.clear();
+                lastPublishedState_ = -1;
+            }
+        }
         bool captureShouldRun = false;
 
         const auto now = std::chrono::steady_clock::now();
@@ -1240,10 +1419,11 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                             positionAnchorAt - timelineSampleAt).count();
                         publishedPosition += std::max<int64_t>(0, sampleAge);
                     }
-                    durationMs_.store(duration > 0 ? duration : request->durationMs, std::memory_order_relaxed);
                     {
                         std::lock_guard lock(mutex_);
                         positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                        durationMs_.store(duration > 0 ? duration : request->durationMs,
+                                          std::memory_order_relaxed);
                         positionAt_ = positionAnchorAt;
                         playing_.store(isPlaying, std::memory_order_relaxed);
                     }
@@ -1261,6 +1441,78 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     lastMedia = key;
                     lastPosition = position;
                     lastDuration = duration > 0 ? duration : request->durationMs;
+                } else if (!requestActive && !shuttingDown) {
+                    // No ShadeTube request owns this session. Still mirror genuine Spotify playback
+                    // when the user starts it in Spotify itself or it was already playing at launch.
+                    // Do not adopt while a new explicit open is being created, or while Stop's
+                    // pause command is waiting to be applied.
+                    const bool pausePending = std::any_of(commands.begin(), commands.end(),
+                        [](const Command& command) { return command.type == CommandType::Pause; });
+                    bool newlyAdopted = false;
+                    if (passiveTag == 0 && isPlaying && !title.empty() && !pausePending) {
+                        std::lock_guard lock(mutex_);
+                        // Re-check the request under the same lock used by open(); a user selection
+                        // racing this poll always wins over passive session discovery.
+                        if (!request_ && tag_.load(std::memory_order_acquire) == 0) {
+                            passiveTag = (uint64_t{1} << 63) | ++passiveTagCounter;
+                            tag_.store(passiveTag, std::memory_order_release);
+                            newlyAdopted = true;
+                        }
+                    }
+
+                    if (passiveTag != 0 && tag_.load(std::memory_order_acquire) == passiveTag) {
+                        if (!title.empty() && (newlyAdopted || key != passiveMedia)) {
+                            catalog::Track observed;
+                            observed.id = "spotify:external:" + key;
+                            observed.name = title;
+                            if (!artist.empty()) observed.artists = {{ "", artist }};
+                            observed.album.name = album;
+                            observed.durationMs = static_cast<int>(std::clamp<int64_t>(
+                                duration, 0, std::numeric_limits<int>::max()));
+                            observed.trackNumber = static_cast<int>(properties.TrackNumber());
+                            observed.playable = false; // GSMTC metadata is display-only, not a reopenable Spotify URI.
+
+                            passiveMedia = key;
+                            emitTrackChanged(std::move(observed), passiveTag);
+                            // The player may have reached its own queue end while Spotify kept
+                            // playing. Re-publish state with each external track change.
+                            lastPublishedState_ = -1;
+                            if (newlyAdopted) {
+                                ST_LOG_INFO("spotify-desktop", "adopted Spotify playback started outside ShadeTube: {} — {}",
+                                            artist, title);
+                            } else {
+                                ST_LOG_INFO("spotify-desktop", "Spotify external session changed track: {} — {}",
+                                            artist, title);
+                            }
+                        }
+
+                        const auto positionAnchorAt = std::chrono::steady_clock::now();
+                        int64_t publishedPosition = position;
+                        if (!positionWasExplicitlySet && wasPlayingAtTimelineSample) {
+                            const auto sampleAge = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                positionAnchorAt - timelineSampleAt).count();
+                            publishedPosition += std::max<int64_t>(0, sampleAge);
+                        }
+                        {
+                            std::lock_guard lock(mutex_);
+                            positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                            durationMs_.store(duration, std::memory_order_relaxed);
+                            positionAt_ = positionAnchorAt;
+                            playing_.store(isPlaying, std::memory_order_relaxed);
+                        }
+                        const int state = isPlaying ? static_cast<int>(audio::State::Playing)
+                                                    : static_cast<int>(audio::State::Paused);
+                        if (state != lastPublishedState_) {
+                            lastPublishedState_ = state;
+                            emitState(isPlaying ? audio::State::Playing : audio::State::Paused, passiveTag);
+                        }
+                        captureShouldRun = isPlaying &&
+                            visualizerCaptureRequested_.load(std::memory_order_acquire);
+                    } else {
+                        std::lock_guard lock(mutex_);
+                        playing_.store(false, std::memory_order_relaxed);
+                        lastPublishedState_ = -1;
+                    }
                 } else {
                     // Never expose the previous Spotify song's timeline as the newly requested one.
                     {
@@ -1290,6 +1542,17 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 }
                 ST_LOG_WARN("spotify-desktop", "Spotify session query failed: {}", e.what());
                 captureShouldRun = false;
+                if (!requestActive && passiveTag != 0) {
+                    // A transient GSMTC read failure must not leave ShadeTube frozen in Playing.
+                    // Clear the passive publish markers so the same track/state is replayed when
+                    // the session becomes readable again.
+                    {
+                        std::lock_guard lock(mutex_);
+                        playing_.store(false, std::memory_order_relaxed);
+                    }
+                    passiveMedia.clear();
+                    lastPublishedState_ = -1;
+                }
             }
         } else {
             appliedModesGeneration = 0;
@@ -1306,6 +1569,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             {
                 std::lock_guard lock(mutex_);
                 playing_.store(false, std::memory_order_relaxed);
+            }
+            if (!requestActive && passiveTag != 0) {
+                // If Windows temporarily removes the Spotify session, force a fresh track/state
+                // notification when it reappears, even when it is the same song.
+                passiveMedia.clear();
+                lastPublishedState_ = -1;
             }
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
                 confirmedGeneration != request->generation &&

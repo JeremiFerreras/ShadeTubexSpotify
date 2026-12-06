@@ -235,8 +235,9 @@ inline void initFeatures() {
     initHeadphoneEq();
     initCast();
     initVideoMode();
-    initVisualizer();
 #endif
+    // The Spotify Desktop build uses the same full-screen visualizer; register its command and player hooks on Windows too.
+    initVisualizer();
     initUpdater();
     initWinShell();
     initLyrics();

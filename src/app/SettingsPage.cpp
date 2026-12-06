@@ -366,6 +366,17 @@ private:
 
         c = card("playback", "play", tr(L"Oynatma"), tr(L"Spotify Desktop ve çalma sırası"));
         {
+#ifdef _WIN32
+            auto* spotx = c->add<SettingRow>(
+                tr(L"SpotX — Spotify reklam engelleme"),
+                tr(L"İsteğe bağlı, harici Spotify Desktop yaması. Yalnızca resmi masaüstü kurulumuyla uyumludur; "
+                   L"ShadeTube hiçbir dosyayı indirmez veya otomatik değiştirmez."));
+            auto* spotxGuide = spotx->control<Button>(
+                170.f, ButtonKind::Secondary, tr(L"Resmî kurulum rehberi"), "external-link");
+            spotxGuide->onClick = [] {
+                sysopen::url("https://github.com/SpotX-Official/SpotX#installation--update");
+            };
+#endif
 #ifndef _WIN32
             buildEndlessPlaybackRows(c, rebuilder());
             buildVideoRows(c, rebuilder());

@@ -109,7 +109,7 @@ lyrics::Query lyricsQueryFor(const catalog::Track& t) {
 int lyricsClockMs(const std::string& trackId) {
     const auto* p = ctx().player;
     if (!p) return 0;
-    const int64_t pos = p->positionMs();
+    const int64_t pos = p->heardPositionMs();
     return static_cast<int>(pos) - lyricsOffset(trackId);
 }
 

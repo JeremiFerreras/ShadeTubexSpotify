@@ -4,38 +4,36 @@ ShadeTube uses the official Spotify Desktop process as its audio decoder and con
 
 ## What SpotX does
 
-The official [SpotX project](https://github.com/SpotX-Official/SpotX) describes itself as a patcher for Spotify Desktop on Windows. Its documented features include blocking banner, video, and audio ads in the client, with additional optional changes to Spotify's UI and updater behavior.
-
-The upstream repository's default branch was last updated at commit [18823547](https://github.com/SpotX-Official/SpotX/commit/18823547e4e82d1c1971693973ad481e0895caf5) on December 5, 2026. The latest GitHub release is older than the current default-branch code, so use the official README and current installer instructions rather than assuming the latest release tag is current.
+The official [SpotX project](https://github.com/SpotX-Official/SpotX) describes itself as a patcher for Spotify Desktop on Windows. Its documented features include blocking banner, video and audio ads in the client, with additional optional changes to Spotify's UI and updater behavior.
 
 ## Compatibility requirements
 
 - SpotX supports the **official Spotify Desktop installer** on Windows.
-- The upstream README explicitly says the **Microsoft Store Spotify app is not suitable**.
-- ShadeTube's current Spotify backend also relies on the Spotify desktop process exposing a Windows media session.
-- SpotX modifies Spotify's installed client files. A Spotify update may replace those files or require SpotX to be applied again.
+- The Microsoft Store Spotify app is not supported by SpotX.
+- ShadeTube's Spotify backend relies on the Spotify desktop process exposing a Windows media session.
+- Spotify updates may replace patched files or require SpotX to be applied again.
 
 ## Safe installation approach
 
-1. Install the normal Spotify Desktop version from Spotify's official desktop download page. Do not let an installer silently remove or replace a Microsoft Store installation; make that choice manually.
+1. Install the normal Spotify Desktop version from Spotify's official desktop download page.
 2. Read the current instructions in the [official SpotX README](https://github.com/SpotX-Official/SpotX#installation--update).
-3. For the usual new-theme installation, SpotX documents this PowerShell command:
+3. Review the install script and its options before running it. Do not blindly execute a remote script.
+4. Keep installation interactive; do not confirm removal or replacement of an existing Spotify installation unless that is intentional.
+5. Avoid disabling Spotify updates by default. Blocking updates can leave the client outdated.
+6. Use SpotX's documented uninstall or reinstall procedure to roll back the patch.
 
-   ```powershell
-   iex "& { $(iwr -useb 'https://raw.githubusercontent.com/SpotX-Official/SpotX/refs/heads/main/run.ps1') } -new_theme"
-   ```
+ShadeTube exposes **Settings → Playback → SpotX — Spotify reklam engelleme** on Windows. This is deliberately a hand-off to the upstream instructions, not an in-app patcher: ShadeTube does not download or execute SpotX, alter Spotify files, or change Spotify's update policy. Installation and rollback remain under the user's control.
 
-   Downloading and reviewing the script from the official repository before running it is preferable to blindly executing a remote command.
-4. Keep the installer interactive. Do not add full-install switches such as `-confirm_uninstall_ms_spoti`, `-confirm_spoti_recomended_over`, or `-confirm_spoti_recomended_uninstall` unless you deliberately want Spotify to be removed or replaced.
-5. Do not enable `-block_update_on` by default. Blocking client updates can leave Spotify outdated; only choose it knowingly.
-6. Use SpotX's official `Uninstall.bat` or its documented reinstall procedure to roll back the patch.
+## ShadeTube visualizer
 
-ShadeTube does **not** download or execute SpotX automatically, does not patch Spotify files, and does not change Spotify's update policy. This keeps SpotX's patching and rollback under the user's control.
+The Windows build contains the full four-mode visualizer (spectrum bars, ring, waveform and aurora). It reads Spotify Desktop's rendered audio through process-filtered Windows loopback capture, targeting Spotify's process tree rather than the system audio mix. Capture starts only while the visualizer is open and Spotify playback is confirmed active. It stops when playback pauses, the session is lost, the visualizer closes or ShadeTube shuts down.
+
+The Windows process-loopback API requires Windows 10 build 20348 or later. Captured samples stay in memory; they are not written to disk or transmitted. The visualizer is experimental and requires real Windows/Spotify validation. Spotify policy review is still required before public distribution of synchronized audio visuals.
 
 ## Audio quality boundary
 
-SpotX is an ad/client patcher, not a higher-bitrate codec or an audio-quality upgrade. It does not turn a free account into a Premium subscription or grant Premium-only stream quality.
+SpotX is an ad/client patcher, not a higher-bitrate codec or an audio-quality upgrade. It does not grant Premium stream quality.
 
-In Spotify Desktop mode, Spotify decodes and renders the audio directly. ShadeTube controls playback and the Windows per-app volume, but its local equalizer, loudness normalisation, crossfeed, crossfade, output-device selection, and WASAPI exclusive-mode settings do not process Spotify Desktop's audio. Those settings remain saved for ShadeTube's built-in output and become active again when that output is selected.
+In Spotify Desktop mode, Spotify decodes and renders the audio directly. ShadeTube controls playback and Windows per-app volume, but its local equalizer, loudness normalisation, crossfeed, crossfade, output-device selection and WASAPI exclusive-mode settings do not process Spotify Desktop's audio. Those settings remain saved for ShadeTube's built-in output and become active again when that output is selected.
 
 For Spotify stream quality, use the quality options available in Spotify's own account/client settings. SpotX does not change the account's subscription entitlement.
