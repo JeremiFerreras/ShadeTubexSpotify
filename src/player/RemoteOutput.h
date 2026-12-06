@@ -11,6 +11,7 @@
 #include "catalog/Models.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace st::player {
 
@@ -20,6 +21,17 @@ public:
 
     // Set once by the player before anything else.
     virtual void setEvents(audio::EngineEvents events) = 0;
+
+    // Optional metadata feed for outputs whose own service may choose the next track (Spotify Autoplay, Connect).
+    // The player marshals this callback onto its UI thread and mirrors the externally selected item in its queue.
+    virtual void setTrackChangedHandler(std::function<void(const catalog::Track&, uint64_t)> handler) {
+        (void)handler;
+    }
+    virtual bool handlesAutoplay() const { return false; }
+    virtual void setShuffle(bool enabled) { (void)enabled; }
+    // Player::RepeatMode values are passed as 0=Off, 1=All/Context, 2=One/Track.
+    virtual void setRepeatMode(int mode) { (void)mode; }
+    virtual void addToQueue(const catalog::Track& track) { (void)track; }
 
     // Starts `source` (its tag identifies it) at `startMs`, playing or paused. A live source is a station (no seeking,
     // no end). Replaces what played.
