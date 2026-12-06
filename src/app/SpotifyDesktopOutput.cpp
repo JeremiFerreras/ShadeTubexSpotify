@@ -7,7 +7,9 @@
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <audiopolicy.h>
+#include <ksmedia.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
 
@@ -18,6 +20,8 @@
 #include <winrt/Windows.Media.Control.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <cctype>
 #include <cwctype>
 #include <functional>
@@ -253,6 +257,125 @@ wm::GlobalSystemMediaTransportControlsSession findSpotifySession(
 
 std::string mediaKey(const std::string& title, const std::string& artist, const std::string& album) {
     return normalized(title) + "|" + normalized(artist) + "|" + normalized(album);
+}
+
+
+ComPtr<IMMDevice> spotifyRenderEndpoint() {
+    ComPtr<IMMDeviceEnumerator> devices;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                reinterpret_cast<void**>(devices.GetAddressOf()))) || !devices)
+        return nullptr;
+
+    const auto spotifyPids = spotifyProcessIds();
+    ComPtr<IMMDeviceCollection> endpoints;
+    if (!spotifyPids.empty() &&
+        SUCCEEDED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) && endpoints) {
+        UINT count = 0;
+        if (SUCCEEDED(endpoints->GetCount(&count))) {
+            for (UINT i = 0; i < count; ++i) {
+                ComPtr<IMMDevice> endpoint;
+                if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) continue;
+                ComPtr<IAudioSessionManager2> manager;
+                if (FAILED(endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                              reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
+                    continue;
+                ComPtr<IAudioSessionEnumerator> sessions;
+                if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
+                int sessionCount = 0;
+                if (FAILED(sessions->GetCount(&sessionCount))) continue;
+                for (int j = 0; j < sessionCount; ++j) {
+                    ComPtr<IAudioSessionControl> control;
+                    if (FAILED(sessions->GetSession(j, &control)) || !control) continue;
+                    ComPtr<IAudioSessionControl2> control2;
+                    if (FAILED(control.As(&control2)) || !control2) continue;
+                    DWORD pid = 0;
+                    if (SUCCEEDED(control2->GetProcessId(&pid)) && spotifyPids.count(pid) != 0)
+                        return endpoint;
+                }
+            }
+        }
+    }
+
+    ComPtr<IMMDevice> fallback;
+    if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &fallback)))
+        return fallback;
+    return nullptr;
+}
+
+bool loopbackFormatIsFloat(const WAVEFORMATEX* format, bool& isFloat) {
+    if (!format) return false;
+    if (format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
+        isFloat = true;
+        return true;
+    }
+    if (format->wFormatTag == WAVE_FORMAT_PCM) {
+        isFloat = false;
+        return true;
+    }
+    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+        format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
+        const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
+        if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) {
+            isFloat = true;
+            return true;
+        }
+        if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_PCM)) {
+            isFloat = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool decodeLoopbackMono(const BYTE* input, UINT32 frames, const WAVEFORMATEX* format, std::vector<float>& mono) {
+    if (!input || !format || format->nChannels == 0 || format->nBlockAlign == 0) return false;
+    bool isFloat = false;
+    if (!loopbackFormatIsFloat(format, isFloat)) return false;
+
+    const WORD bits = format->wBitsPerSample;
+    const size_t bytesPerSample = (bits + 7u) / 8u;
+    if (bytesPerSample == 0 || bytesPerSample * format->nChannels > format->nBlockAlign) return false;
+    if (isFloat ? (bits != 32 && bits != 64) : (bits != 8 && bits != 16 && bits != 24 && bits != 32))
+        return false;
+
+    mono.resize(frames);
+    for (UINT32 frame = 0; frame < frames; ++frame) {
+        const BYTE* row = input + static_cast<size_t>(frame) * format->nBlockAlign;
+        double sum = 0.0;
+        for (WORD channel = 0; channel < format->nChannels; ++channel) {
+            const BYTE* sample = row + static_cast<size_t>(channel) * bytesPerSample;
+            double value = 0.0;
+            if (isFloat && bits == 32) {
+                float v = 0.f;
+                std::memcpy(&v, sample, sizeof(v));
+                value = std::isfinite(v) ? v : 0.0;
+            } else if (isFloat && bits == 64) {
+                double v = 0.0;
+                std::memcpy(&v, sample, sizeof(v));
+                value = std::isfinite(v) ? v : 0.0;
+            } else if (bits == 8) {
+                value = (static_cast<int>(sample[0]) - 128) / 128.0;
+            } else if (bits == 16) {
+                int16_t v = 0;
+                std::memcpy(&v, sample, sizeof(v));
+                value = static_cast<double>(v) / 32768.0;
+            } else if (bits == 24) {
+                uint32_t raw = static_cast<uint32_t>(sample[0]) |
+                               (static_cast<uint32_t>(sample[1]) << 8) |
+                               (static_cast<uint32_t>(sample[2]) << 16);
+                const int32_t v = (raw & 0x800000u) ? static_cast<int32_t>(raw | 0xff000000u)
+                                                     : static_cast<int32_t>(raw);
+                value = static_cast<double>(v) / 8388608.0;
+            } else {
+                int32_t v = 0;
+                std::memcpy(&v, sample, sizeof(v));
+                value = static_cast<double>(v) / 2147483648.0;
+            }
+            sum += value;
+        }
+        mono[frame] = static_cast<float>(std::clamp(sum / format->nChannels, -1.0, 1.0));
+    }
+    return true;
 }
 
 } // namespace
@@ -495,6 +618,136 @@ int64_t SpotifyDesktopOutput::durationMs() const {
     return durationMs_.load(std::memory_order_relaxed);
 }
 
+
+bool SpotifyDesktopOutput::waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info) const {
+    if (!samples || count <= 0) return false;
+    if (!visualizerCaptureEnabled_.load(std::memory_order_acquire) || !playing_.load(std::memory_order_acquire)) {
+        std::fill(samples, samples + count, 0.f);
+        if (info) *info = {visualizerSpectrum_.sampleRate(), 0};
+        return false;
+    }
+    const size_t available = std::min<size_t>(static_cast<size_t>(count), audio::Spectrum::kHistory);
+    const uint64_t position = visualizerSpectrum_.snapshot(samples, available);
+    if (available < static_cast<size_t>(count))
+        std::fill(samples + available, samples + count, 0.f);
+    if (info) *info = {visualizerSpectrum_.sampleRate(), position};
+    return true;
+}
+
+void SpotifyDesktopOutput::setVisualizerCaptureEnabled(bool enabled) {
+    const bool wasEnabled = visualizerCaptureEnabled_.exchange(enabled, std::memory_order_acq_rel);
+    if (wasEnabled == enabled) return;
+
+    if (enabled) {
+        if (visualizerCaptureWorker_.joinable()) visualizerCaptureWorker_.join();
+        visualizerCaptureWorker_ = std::jthread([this](std::stop_token stop) { captureVisualizerAudio(stop); });
+    } else if (visualizerCaptureWorker_.joinable()) {
+        visualizerCaptureWorker_.request_stop();
+        visualizerCaptureWorker_.join();
+    }
+}
+
+void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) {
+        ST_LOG_WARN("visualizer", "WASAPI loopback COM initialization failed: 0x{:08X}",
+                    static_cast<uint32_t>(comResult));
+        return;
+    }
+    const bool uninitializeCom = SUCCEEDED(comResult);
+
+    bool loggedCaptureFailure = false;
+    while (!stop.stop_requested()) {
+        ComPtr<IMMDevice> endpoint = spotifyRenderEndpoint();
+        ComPtr<IAudioClient> client;
+        ComPtr<IAudioCaptureClient> capture;
+        WAVEFORMATEX* format = nullptr;
+        HANDLE event = nullptr;
+        bool started = false;
+        HRESULT hr = endpoint
+            ? endpoint->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                 reinterpret_cast<void**>(client.GetAddressOf()))
+            : E_FAIL;
+        if (SUCCEEDED(hr) && client) hr = client->GetMixFormat(&format);
+        if (SUCCEEDED(hr) && format) {
+            event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (!event) hr = HRESULT_FROM_WIN32(GetLastError());
+        }
+        if (SUCCEEDED(hr) && format && event) {
+            constexpr REFERENCE_TIME kLoopbackBuffer = 40 * 10'000;
+            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                                        AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                    kLoopbackBuffer, 0, format, nullptr);
+        }
+        if (SUCCEEDED(hr) && event) hr = client->SetEventHandle(event);
+        if (SUCCEEDED(hr) && client) hr = client->GetService(IID_PPV_ARGS(&capture));
+        bool isFloat = false;
+        if (SUCCEEDED(hr) && (!format || !loopbackFormatIsFloat(format, isFloat) ||
+                              format->nChannels == 0 || format->nBlockAlign == 0))
+            hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+        if (SUCCEEDED(hr) && client) {
+            hr = client->Start();
+            started = SUCCEEDED(hr);
+        }
+
+        if (SUCCEEDED(hr) && started) {
+            visualizerSpectrum_.setSampleRate(format->nSamplesPerSec);
+            ST_LOG_INFO("visualizer", "Spotify loopback capture active: {} Hz, {} channels",
+                        format->nSamplesPerSec, format->nChannels);
+            loggedCaptureFailure = false;
+            std::vector<float> mono;
+            while (!stop.stop_requested()) {
+                const DWORD wait = WaitForSingleObject(event, 100);
+                if (wait == WAIT_TIMEOUT) continue;
+                if (wait != WAIT_OBJECT_0) break;
+
+                UINT32 packetFrames = 0;
+                hr = capture->GetNextPacketSize(&packetFrames);
+                if (FAILED(hr)) break;
+                while (packetFrames > 0 && !stop.stop_requested()) {
+                    BYTE* data = nullptr;
+                    UINT32 frames = 0;
+                    DWORD flags = 0;
+                    hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+                    if (FAILED(hr)) break;
+                    if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
+                        visualizerSpectrum_.pushSilence(frames);
+                    } else if (decodeLoopbackMono(data, frames, format, mono)) {
+                        visualizerSpectrum_.push(mono.data(), mono.size(), 1);
+                    } else {
+                        hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+                    }
+                    const HRESULT releaseResult = capture->ReleaseBuffer(frames);
+                    if (FAILED(hr) || FAILED(releaseResult)) {
+                        if (SUCCEEDED(hr)) hr = releaseResult;
+                        break;
+                    }
+                    hr = capture->GetNextPacketSize(&packetFrames);
+                    if (FAILED(hr)) break;
+                }
+                if (FAILED(hr)) break;
+            }
+            client->Stop();
+            started = false;
+        }
+
+        if (started && client) client->Stop();
+        if (event) CloseHandle(event);
+        if (format) CoTaskMemFree(format);
+
+        if (!stop.stop_requested() && !loggedCaptureFailure) {
+            ST_LOG_WARN("visualizer", "Spotify loopback capture unavailable (HRESULT 0x{:08X}); retrying",
+                        static_cast<uint32_t>(hr));
+            loggedCaptureFailure = true;
+        }
+        if (!stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    }
+
+    if (uninitializeCom) CoUninitialize();
+}
+
+
 audio::AudioEngine::Clock SpotifyDesktopOutput::clock() const {
     audio::AudioEngine::Clock result;
     result.tag = currentTag();
@@ -587,6 +840,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         std::deque<Command> commands = std::move(pendingCommands);
         commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
         const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
+        bool captureShouldRun = false;
 
         const auto now = std::chrono::steady_clock::now();
         // Keep Spotify's UI hidden throughout playback. Spotify can restore its top-level window
@@ -788,6 +1042,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                         positionAt_ = std::chrono::steady_clock::now();
                     }
                     playing_.store(isPlaying, std::memory_order_relaxed);
+                    captureShouldRun = isPlaying;
 
                     if (endedGeneration != request->generation) {
                         const int state = isPlaying ? static_cast<int>(audio::State::Playing)
@@ -825,6 +1080,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     pendingCommands = std::move(commands);
                 }
                 ST_LOG_WARN("spotify-desktop", "Spotify session query failed: {}", e.what());
+                captureShouldRun = false;
             }
         } else {
             appliedModesGeneration = 0;
@@ -849,6 +1105,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             // Without a confirmed GSMTC session, keep the volume pending; don't touch another Spotify session.
         }
 
+        setVisualizerCaptureEnabled(captureShouldRun);
         if (shuttingDown) {
             {
                 std::lock_guard lock(mutex_);
@@ -859,6 +1116,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         }
     }
 
+    setVisualizerCaptureEnabled(false);
     manager = nullptr;
     winrt::uninit_apartment();
     {
