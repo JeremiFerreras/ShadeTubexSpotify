@@ -30,7 +30,6 @@ namespace {
 using K = lyrics::ProviderResult::Kind;
 
 double g_offsetChangedAt = 0;
-std::function<lyrics::Ranges()> g_extraProvider;
 // Spotify answered 429 / 403: leave its lyrics alone until then (steadyMs), instead of asking again for every track.
 std::atomic<int64_t> g_spotifyPausedUntil{0};
 
@@ -107,21 +106,18 @@ lyrics::Query lyricsQueryFor(const catalog::Track& t) {
     return q;
 }
 
-void setLyricsExtraProvider(std::function<lyrics::Ranges()> provider) { g_extraProvider = std::move(provider); }
-
 int lyricsClockMs(const std::string& trackId) {
     const auto* p = ctx().player;
     if (!p) return 0;
     const int64_t pos = p->positionMs();
-    const int64_t song = g_extraProvider ? lyrics::songTime(pos, g_extraProvider()) : pos;
-    return static_cast<int>(song) - lyricsOffset(trackId);
+    return static_cast<int>(pos) - lyricsOffset(trackId);
 }
 
 void seekToLyricsTime(const std::string& trackId, int lyricsMs) {
     auto* p = ctx().player;
     if (!p) return;
-    const int64_t song = std::max<int64_t>(0, int64_t{lyricsMs} + lyricsOffset(trackId));
-    p->seek(g_extraProvider ? lyrics::mediaTime(song, g_extraProvider()) : song);
+    const int64_t media = std::max<int64_t>(0, int64_t{lyricsMs} + lyricsOffset(trackId));
+    p->seek(media);
 }
 
 int lyricsOffset(const std::string& trackId) { return trackId.empty() ? 0 : lyrics::Offsets::get().offsetMs(trackId); }
