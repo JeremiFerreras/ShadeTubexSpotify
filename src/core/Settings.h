@@ -103,7 +103,6 @@ struct Settings {
     bool altSoundCloud = true;
     // The catalog used while no Spotify account is connected (app/Source): "musicbrainz" (MusicBrainz / ListenBrainz)
     // or "ytmusic" (YouTube Music, src/ytmusic). Picked on the connect screen or in Ayarlar › Spotify.
-    std::string openCatalog = "musicbrainz";
     std::vector<std::string> localFolders;   // "Yerel dosyalar": folders scanned for the user's own music files
     std::string localView;               // its view: "songs" (also ""), "albums", "artists", "folders"
     std::string localFolder;             // the folder its Klasörler view showed last ("" = the top level)
