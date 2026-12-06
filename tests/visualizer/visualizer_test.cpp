@@ -16,6 +16,7 @@
 //   visualizer_test wav <file.wav> [s]   writes the synthetic song (default 90 s, 120 BPM, 48 kHz stereo 16 bit)
 #include "audio/FileIo.h"
 #include "audio/VisualAnalysis.h"
+#include "audio/Spectrum.h"
 
 #define ST_TEST_WMAIN
 #include "../common/TestPlatform.h"
@@ -556,6 +557,71 @@ void testRest() {
     CHECK(after > 0.4f);
 }
 
+void testSpectrumTap() {
+    std::printf("spectrum tap -> analyzer\n");
+    constexpr uint32_t rate = 44100;
+    constexpr size_t firstFrames = st::audio::Spectrum::kHistory;
+    st::audio::Spectrum tap;
+    tap.setSampleRate(rate);
+
+    // The Spotify process-loopback decoder produces mono float samples; Spectrum accepts
+    // interleaved PCM too, so exercise the actual ring-buffer/downmix contract with stereo input.
+    std::vector<float> stereo(firstFrames * 2);
+    for (size_t i = 0; i < firstFrames; ++i) {
+        const float sample = 0.4f * static_cast<float>(
+            std::sin(2.0 * kPi * 440.0 * static_cast<double>(i) / rate));
+        stereo[i * 2] = sample;
+        stereo[i * 2 + 1] = sample;
+    }
+    tap.push(stereo.data(), firstFrames, 2);
+
+    std::vector<float> history(st::audio::Spectrum::kHistory);
+    uint64_t position = tap.snapshot(history.data(), history.size());
+    CHECK(position == firstFrames);
+    float peak = 0.f, floor = 0.f;
+    for (float sample : history) {
+        peak = std::max(peak, sample);
+        floor = std::min(floor, sample);
+    }
+    CHECK(peak > 0.35f && floor < -0.35f);
+
+    Analyzer analyzer;
+    analyzer.configure(96, 64);
+    analyzer.update(history.data(), history.size(), position, rate, 1.0 / 60, true);
+    CHECK(analyzer.analyses() == 1);
+    float maxBand = 0.f;
+    for (float band : analyzer.levels().bands) maxBand = std::max(maxBand, band);
+    CHECK(maxBand > 0.02f);
+    CHECK(!analyzer.resting());
+
+    // A frame without new samples must not repeat the FFT; a new tap position must.
+    analyzer.update(history.data(), history.size(), position, rate, 1.0 / 60, true);
+    CHECK(analyzer.analyses() == 1);
+
+    constexpr size_t extraFrames = 512;
+    std::vector<float> extra(extraFrames * 2);
+    for (size_t i = 0; i < extraFrames; ++i) {
+        const size_t sampleIndex = firstFrames + i;
+        const float sample = 0.4f * static_cast<float>(
+            std::sin(2.0 * kPi * 440.0 * static_cast<double>(sampleIndex) / rate));
+        extra[i * 2] = sample;
+        extra[i * 2 + 1] = sample;
+    }
+    tap.push(extra.data(), extraFrames, 2);
+    position = tap.snapshot(history.data(), history.size());
+    CHECK(position == firstFrames + extraFrames);
+    analyzer.update(history.data(), history.size(), position, rate, 1.0 / 60, true);
+    CHECK(analyzer.analyses() == 2);
+
+    tap.pushSilence(256);
+    position = tap.snapshot(history.data(), history.size());
+    CHECK(position == firstFrames + extraFrames + 256);
+    bool trailingSilence = true;
+    for (size_t i = history.size() - 256; i < history.size(); ++i)
+        if (history[i] != 0.f) trailingSilence = false;
+    CHECK(trailingSilence);
+}
+ 
 void testWave() {
     std::printf("wave\n");
     const int rate = 48000;
@@ -621,6 +687,7 @@ int wmain(int argc, wchar_t** argv) {
     testBeats();
     testSteady();
     testRest();
+    testSpectrumTap();
     testWave();
     testTiming();
     std::printf("\n%s (%d failure%s)\n", g_failures ? "FAILED" : "PASSED", g_failures, g_failures == 1 ? "" : "s");
