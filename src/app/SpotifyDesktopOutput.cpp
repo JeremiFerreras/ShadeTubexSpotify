@@ -454,7 +454,9 @@ void SpotifyDesktopOutput::stop() {
     {
         std::lock_guard lock(mutex_);
         request_.reset();
-        commands_.push_back({CommandType::Pause, 0});
+        commands_.clear();
+        // A Stop with no active ShadeTube tag must not pause an independently started Spotify session.
+        if (oldTag) commands_.push_back({CommandType::Pause, 0});
     }
     wake_.notify_all();
     if (oldTag) emitState(audio::State::Idle, oldTag);
