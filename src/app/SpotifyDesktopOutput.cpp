@@ -291,7 +291,13 @@ public:
                 if (SUCCEEDED(result)) audioClient_ = std::move(client);
             }
         }
-        result_ = result;
+        {
+            // ActivateCompleted runs on a COM callback thread; wait() reads on the capture
+            // worker. The event signals completion, but protect the C++ objects explicitly too.
+            std::lock_guard lock(resultMutex_);
+            result_ = result;
+            if (SUCCEEDED(result)) audioClient_ = std::move(client);
+        }
         if (event_) SetEvent(event_);
         return S_OK;
     }
@@ -302,12 +308,14 @@ public:
         if (waitResult != WAIT_OBJECT_0)
             return waitResult == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_TIMEOUT)
                                                : HRESULT_FROM_WIN32(GetLastError());
+        std::lock_guard lock(resultMutex_);
         if (SUCCEEDED(result_)) client = audioClient_;
         return result_;
     }
 
 private:
     HANDLE event_ = nullptr;
+    std::mutex resultMutex_;
     HRESULT result_ = E_PENDING;
     ComPtr<IAudioClient> audioClient_;
 };
