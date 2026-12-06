@@ -107,9 +107,7 @@ static st::app::LaunchOptions parseArgs() {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
-        if (a == L"--preview") o.preview = true;
         else if (a == L"--login") o.login = true;
-        else if (a == L"--play" && i + 1 < argc) o.previewPlay = st::toUtf8(argv[++i]);
         else if (a == L"--download" && i + 1 < argc) o.download = st::toUtf8(argv[++i]);
         else if (a == L"--open-link" && i + 1 < argc) o.openLink = argv[++i];
         else if (a == L"--play-episode" && i + 1 < argc) o.playEpisode = st::toUtf8(argv[++i]);
@@ -166,7 +164,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     st::ui::Window::setClassName(windowClass);
     HANDLE mutex = nullptr;
     bool running = false;
-    if (!options.preview && options.screenshotAfterMs == 0) {
+    if (options.screenshotAfterMs == 0) {
         const std::wstring mutexName = st::app::installer::instanceMutex();
         mutex = CreateMutexW(nullptr, TRUE, mutexName.c_str());
         running = GetLastError() == ERROR_ALREADY_EXISTS;
