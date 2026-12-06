@@ -268,6 +268,8 @@ void testRemoteOutputContract() {
     Track upcomingProbe = spotifyTrack("spotify:track:6666666666666666666666", "Upcoming from Spotify");
     upcomingProbe.album.id = "release-group-test";
     upcomingProbe.album.name = "Original Catalog Album";
+    upcomingProbe.videoId = "pinned-video-test";
+    upcomingProbe.uid = "spotify-playlist-row-test";
     upcomingProbe.explicitContent = true;
     upcomingProbe.trackNumber = 7;
     upcomingProbe.addedAt = 123456;
@@ -293,6 +295,8 @@ void testRemoteOutputContract() {
     CHECK(player.current() && player.current()->artists.front().id == upcomingProbe.artists.front().id);
     CHECK(player.current() && player.current()->album.id == upcomingProbe.album.id);
     CHECK(player.current() && player.current()->album.name == upcomingProbe.album.name);
+    CHECK(player.current() && player.current()->videoId == upcomingProbe.videoId);
+    CHECK(player.current() && player.current()->uid == upcomingProbe.uid);
     CHECK(player.current() && player.current()->explicitContent);
     CHECK(player.current() && player.current()->trackNumber == 7);
     CHECK(player.current() && player.current()->addedAt == 123456);

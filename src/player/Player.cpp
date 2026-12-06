@@ -1427,26 +1427,20 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
     }
 
     if (slot >= 0) {
-        Track refreshed = track;
         const Track& previous = items_[order_[slot]];
-        // GSMTC gives us display metadata, not a Spotify URI. Preserve the catalog identity and
-        // playable URI when matching an item already known to ShadeTube.
-        refreshed.id = previous.id;
-        refreshed.spotifyUri = previous.spotifyUri;
-        if (refreshed.album.id.empty()) refreshed.album.id = previous.album.id;
-        if (refreshed.album.name.empty()) refreshed.album.name = previous.album.name;
-        if (refreshed.album.images.empty()) refreshed.album.images = previous.album.images;
-        // GSMTC artist names have no catalog IDs. Keep the richer catalog refs when available.
-        if (!previous.artists.empty()) refreshed.artists = previous.artists;
-        if (refreshed.durationMs <= 0) refreshed.durationMs = previous.durationMs;
-        if (refreshed.trackNumber <= 0) refreshed.trackNumber = previous.trackNumber;
-        refreshed.explicitContent = previous.explicitContent;
-        refreshed.addedAt = previous.addedAt;
-        refreshed.listenCount = previous.listenCount;
-        refreshed.isrcs = previous.isrcs;
-        refreshed.playable = previous.playable;
-        refreshed.queued = previous.queued;
-        refreshed.recommended = previous.recommended;
+        // GSMTC supplies only now-playing display metadata, not a catalog object or Spotify URI.
+        // Start with the catalog row so fields it cannot report (pinned video, playlist row UID,
+        // ISRCs, explicit flag, queue state, and future model fields) remain intact.
+        Track refreshed = previous;
+        if (!track.name.empty()) refreshed.name = track.name;
+        // GSMTC artist names have no catalog IDs. Use them only when the catalog row has no refs.
+        if (refreshed.artists.empty() && !track.artists.empty()) refreshed.artists = track.artists;
+        if (!track.album.id.empty()) refreshed.album.id = track.album.id;
+        if (!track.album.name.empty()) refreshed.album.name = track.album.name;
+        if (refreshed.album.images.empty() && !track.album.images.empty())
+            refreshed.album.images = track.album.images;
+        if (track.durationMs > 0) refreshed.durationMs = track.durationMs;
+        if (track.trackNumber > 0) refreshed.trackNumber = track.trackNumber;
         items_[order_[slot]] = std::move(refreshed);
         pos_ = slot;
     } else {
