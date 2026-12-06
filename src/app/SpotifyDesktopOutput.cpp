@@ -871,7 +871,9 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
 
             ProcessCapture stream;
             stream.processId = processId;
+            const char* failedStage = "ActivateAudioInterfaceAsync";
             HRESULT hr = activateSpotifyProcessLoopback(processId, stream.client);
+            if (SUCCEEDED(hr) && !stream.client) hr = E_NOINTERFACE;
             if (SUCCEEDED(hr) && stream.client) {
                 // The process-loopback virtual endpoint does not reliably implement GetMixFormat.
                 // Follow Microsoft's ApplicationLoopback sample: request known PCM and let the
@@ -884,17 +886,29 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                 stream.format.nAvgBytesPerSec = stream.format.nSamplesPerSec * stream.format.nBlockAlign;
 
                 stream.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                failedStage = "CreateEventW";
                 if (!stream.event) hr = HRESULT_FROM_WIN32(GetLastError());
                 if (SUCCEEDED(hr)) {
+                    // Match Microsoft's ApplicationLoopback sample flags exactly. NOPERSIST is
+                    // a rendering-session persistence flag and is rejected for this loopback
+                    // capture stream with AUDCLNT_E_INVALID_STREAM_FLAG (0x88890021).
+                    failedStage = "IAudioClient::Initialize";
                     // Shared-mode event-driven WASAPI streams require both duration parameters to be zero.
                     hr = stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                                                       AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                                       AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
                                                    0, 0, &stream.format, nullptr);
                 }
-                if (SUCCEEDED(hr)) hr = stream.client->SetEventHandle(stream.event);
-                if (SUCCEEDED(hr)) hr = stream.client->GetService(IID_PPV_ARGS(&stream.capture));
                 if (SUCCEEDED(hr)) {
+                    failedStage = "IAudioClient::SetEventHandle";
+                    hr = stream.client->SetEventHandle(stream.event);
+                }
+                if (SUCCEEDED(hr)) {
+                    failedStage = "IAudioClient::GetService";
+                    hr = stream.client->GetService(IID_PPV_ARGS(&stream.capture));
+                }
+                if (SUCCEEDED(hr)) {
+                    failedStage = "IAudioClient::Start";
                     hr = stream.client->Start();
                     stream.started = SUCCEEDED(hr);
                 }
@@ -907,8 +921,8 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                 streams.push_back(std::move(stream));
                 loggedStartFailure = false;
             } else {
-                ST_LOG_WARN("visualizer", "Spotify process-loopback could not start for tree root PID {} "
-                                          "(HRESULT 0x{:08X})", processId, static_cast<uint32_t>(hr));
+                ST_LOG_WARN("visualizer", "Spotify process-loopback could not start for tree root PID {} at {} "
+                                          "(HRESULT 0x{:08X})", processId, failedStage, static_cast<uint32_t>(hr));
                 if (stream.started && stream.client) stream.client->Stop();
                 if (stream.event) CloseHandle(stream.event);
             }
