@@ -18,7 +18,6 @@
 #include "app/LinkOpener.h"
 #include "app/LyricsService.h"
 #include "app/LoginWindow.h"
-#include "app/MatchPicker.h"
 #include "app/MemDemo.h"
 #include "app/NowPlaying.h"
 #include "app/OverlayDemo.h"
@@ -59,7 +58,9 @@
 #include "gfx/Icons.h"
 #include "gfx/ImageCache.h"
 #include "gfx/Theme.h"
+#ifndef _WIN32
 #include "player/AudioCache.h"
+#endif
 #include "ui/Micro.h"
 #include "ui/Popups.h"
 #include "ui/Window.h"
@@ -180,9 +181,11 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
 #endif
 
     auto& c = ctx();
+#ifndef _WIN32
     c.matcher = matcher_.get();
-    c.player = player_.get();
     c.audioCache = audioCache_.get();
+#endif
+    c.player = player_.get();
     c.themeOverride = options_.theme;   // main.cpp already loaded the palette for it
     c.applyTheme = [this] { applyTheme(); };
     c.restartApp = [this] { restart(); };
@@ -502,7 +505,6 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
         window_->invalidate();
         if (mini_) mini_->window()->invalidate();
     };
-    c.showMatchPicker = [](const catalog::Track& t) { showMatchPicker(t); };
     c.openMiniPlayer = [this] { openMini(); };
 
     // Notification-area icon for the whole app lifetime (see Tray.h for why it is not only shown while hidden).
@@ -780,20 +782,24 @@ App::~App() {
         g_servicesKept = true;
         ST_LOG_WARN("app", "exit: {} pool task(s) still running after 4 s ({} queued); the services stay until the end",
                     ThreadPool::shared().running(), ThreadPool::shared().pending());
+#ifndef _WIN32
         c.matcher = nullptr;
         c.audioCache = nullptr;
-        c.session = nullptr;
         (void)matcher_.release();
         (void)audioCache_.release();
+#endif
+        c.session = nullptr;
         (void)session_.release();
         return;
     }
     if (const auto waited = std::chrono::steady_clock::now() - waitStart; waited > std::chrono::milliseconds(100))
         ST_LOG_INFO("app", "exit: waited {} ms for the pool", std::chrono::duration_cast<std::chrono::milliseconds>(waited).count());
+#ifndef _WIN32
     matcher_.reset();
     c.matcher = nullptr;
     audioCache_.reset();   // after the player: its download threads are joined (flushes the index)
     c.audioCache = nullptr;
+#endif
     session_.reset();
     c.session = nullptr;
 }
@@ -1208,8 +1214,10 @@ void App::housekeeping() {
         toast(tr(L"Uyku zamanlayıcı: çalma durduruldu"), false, true);
         if (player_ && player_->onChanged) player_->onChanged();
     }
+#ifndef _WIN32
     if (matcher_) matcher_->flush();
     if (audioCache_ && audioCache_->dirty()) background(Priority::Low, [cache = audioCache_.get()] { cache->flush(); });
+#endif
     if (session_) session_->maybeRefresh();
     // Dev: --open-link, once a saved Spotify session has finished connecting (its login re-applies the start route) or
     // waits offline for its next try.
@@ -1563,8 +1571,10 @@ void App::persist() {
 #ifndef _WIN32
     ctx().downloads.saveIfDirty(/*now=*/true);
 #endif
+#ifndef _WIN32
     if (matcher_) matcher_->flush();
     if (audioCache_) audioCache_->flush();
+#endif
     for (auto& hook : ctx().persistHooks) hook();
     Settings::get().save();
 }
