@@ -143,6 +143,22 @@ public:
     void reportTrackChanged(const Track& track) {
         if (trackChangedHandler_ && tag_) trackChangedHandler_(track, tag_);
     }
+    void reportPassivePlayback(const Track& track, uint64_t tag, int64_t positionMs) {
+        tag_ = tag;
+        positionMs_ = std::max<int64_t>(0, positionMs);
+        durationMs_ = std::max<int64_t>(track.durationMs, 0);
+        playing_ = true;
+        if (trackChangedHandler_) trackChangedHandler_(track, tag_);
+        emitState(st::audio::State::Playing, tag_);
+    }
+    void reportPassiveTrackChanged(const Track& track) {
+        if (trackChangedHandler_ && tag_) trackChangedHandler_(track, tag_);
+        if (tag_) emitState(playing_ ? st::audio::State::Playing : st::audio::State::Paused, tag_);
+    }
+    void reportPassiveState(st::audio::State state) {
+        playing_ = state == st::audio::State::Playing;
+        emitState(state, tag_);
+    }
     void reportPlaybackModes(bool shuffle, int repeat) {
         if (playbackModesChangedHandler_) playbackModesChangedHandler_(shuffle, repeat);
     }
@@ -578,6 +594,51 @@ void testRemoteOutputContract() {
     CHECK(!lastError.empty());
 }
 
+void testPassiveSpotifySessionAdoption() {
+    std::printf("Spotify playback already active outside ShadeTube (offline)\\n");
+    st::Settings::get().shuffle = false;
+    st::Settings::get().repeat = st::RepeatMode::Off;
+
+    st::youtube::MatchService matcher{YoutubeExplode::YoutubeClient()};
+    Player player(&matcher);
+    auto output = std::make_shared<FakeSpotifyOutput>();
+    player.setRemoteOutput(output, false);
+
+    Track alreadyPlaying = spotifyTrack("spotify:external:session-on-start", "Already playing in Spotify");
+    alreadyPlaying.spotifyUri.clear();
+    alreadyPlaying.playable = false;
+    alreadyPlaying.durationMs = 180000;
+    constexpr uint64_t passiveTag = (uint64_t{1} << 63) | 1;
+    output->reportPassivePlayback(alreadyPlaying, passiveTag, 1800);
+    drainUi();
+
+    CHECK(player.current() && player.current()->id == alreadyPlaying.id);
+    CHECK(player.current() && !player.current()->playable);
+    CHECK(player.status() == Status::Playing);
+    CHECK(output->currentTag() == passiveTag);
+    CHECK(player.positionMs() >= 1800 && player.positionMs() < 2600);
+    CHECK(output->opened.empty()); // observing Spotify must not issue a second open().
+
+    output->reportPassiveState(st::audio::State::Paused);
+    drainUi();
+    CHECK(player.status() == Status::Paused);
+
+    player.play(); // the adopted, GSMTC-only row still controls the existing Spotify session
+    drainUi();
+    CHECK(output->playCalls == 1);
+    CHECK(player.status() == Status::Playing);
+
+    Track next = spotifyTrack("spotify:external:session-next", "Next track selected in Spotify");
+    next.spotifyUri.clear();
+    next.playable = false;
+    next.durationMs = 180000;
+    output->reportPassiveTrackChanged(next);
+    drainUi();
+    CHECK(player.current() && player.current()->id == next.id);
+    CHECK(player.status() == Status::Playing);
+    CHECK(output->opened.empty());
+}
+
 } // namespace
 
 int main() {
@@ -591,6 +652,7 @@ int main() {
     st::Dispatcher::init();
     try {
         testRemoteOutputContract();
+        testPassiveSpotifySessionAdoption();
     } catch (const std::exception& e) {
         std::printf("  FAIL  unexpected exception: %s\n", e.what());
         ++g_failures;
