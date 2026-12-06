@@ -555,14 +555,22 @@ SpotifyDesktopOutput::~SpotifyDesktopOutput() {
 }
 
 void SpotifyDesktopOutput::setEvents(audio::EngineEvents events) {
-    std::lock_guard lock(mutex_);
-    events_ = std::move(events);
+    {
+        std::lock_guard lock(mutex_);
+        events_ = std::move(events);
+    }
+    callbackGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    wake_.notify_all();
 }
 
 void SpotifyDesktopOutput::setTrackChangedHandler(
     std::function<void(const catalog::Track&, uint64_t)> handler) {
-    std::lock_guard lock(mutex_);
-    trackChangedHandler_ = std::move(handler);
+    {
+        std::lock_guard lock(mutex_);
+        trackChangedHandler_ = std::move(handler);
+    }
+    callbackGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    wake_.notify_all();
 }
 
 void SpotifyDesktopOutput::setPlaybackModesChangedHandler(std::function<void(bool, int)> handler) {
@@ -1141,6 +1149,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     std::deque<Command> pendingCommands;
     uint64_t handledVisualizerRequestGeneration =
         visualizerRequestGeneration_.load(std::memory_order_acquire);
+    uint64_t handledCallbackGeneration = callbackGeneration_.load(std::memory_order_acquire);
     // Spotify can be started from its own UI or already be playing when ShadeTube opens.
     // Give such a session a reserved tag range so its events cannot collide with Player's
     // monotonically increasing request tags.
@@ -1161,7 +1170,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             wake_.wait_for(lock, pollInterval, [&] {
                 return stop.stop_requested() || !commands_.empty() || volumeDirty_ ||
                    visualizerRequestGeneration_.load(std::memory_order_acquire) !=
-                       handledVisualizerRequestGeneration;
+                       handledVisualizerRequestGeneration ||
+                   callbackGeneration_.load(std::memory_order_acquire) != handledCallbackGeneration;
             });
             if (stop.stop_requested()) break;
             freshCommands = std::move(commands_);
@@ -1191,6 +1201,16 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         }
         const uint64_t visualizerRequestGeneration =
             visualizerRequestGeneration_.load(std::memory_order_acquire);
+        const uint64_t callbackGeneration = callbackGeneration_.load(std::memory_order_acquire);
+        if (callbackGeneration != handledCallbackGeneration) {
+            handledCallbackGeneration = callbackGeneration;
+            if (passiveTag != 0) {
+                // The session may have been discovered before Player installed its handlers.
+                // Clearing these markers makes the current track and state publish again below.
+                passiveMedia.clear();
+                lastPublishedState_ = -1;
+            }
+        }
         bool captureShouldRun = false;
 
         const auto now = std::chrono::steady_clock::now();
