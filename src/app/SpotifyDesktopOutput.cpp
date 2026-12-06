@@ -269,7 +269,7 @@ SpotifyDesktopOutput::SpotifyDesktopOutput(float initialVolume) : volume_(std::c
             lock.unlock();
             hideSpotifyWindows();
             lock.lock();
-            const auto delay = urgent ? std::chrono::milliseconds(25) : std::chrono::milliseconds(500);
+            const auto delay = urgent ? std::chrono::milliseconds(50) : std::chrono::milliseconds(500);
             windowHideWake_.wait_for(lock, delay, [&] {
                 return stop.stop_requested() ||
                        hideWakeGeneration_.load(std::memory_order_acquire) != observedGeneration;
