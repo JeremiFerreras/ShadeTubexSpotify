@@ -49,7 +49,7 @@ constexpr double kFrameMs = 8.0;            // at most ~125 frames a second (see
 constexpr double kCurtainStepMs = 1000.0 / 30;
 constexpr double kTrailStepMs = 45;
 constexpr double kPulseLife = 0.9;          // s
-constexpr int kBands = 96, kWavePoints = 320, kTrail = 4, kMotes = 64;
+constexpr int kBands = 96, kWavePoints = 320, kTrail = 3, kMotes = 64;
 constexpr float kPi = std::numbers::pi_v<float>;
 
 std::wstring modeName(Mode m) {
@@ -555,13 +555,14 @@ void Visualizer::paintWave(Canvas& c, const Rect& area, float alpha) {
         for (size_t i = 0; i < n; i += step) {
             const size_t j = std::min(i, n - 1);
             const float u = static_cast<float>(j) / static_cast<float>(n - 1);
-            const float taper = std::pow(std::max(0.f, std::sin(kPi * u)), 0.75f);   // sin(pi) is a hair below 0
-            pts[k++] = {area.x + u * area.w, y0 - w[j] * A * taper * gain};
+            // Keep the captured waveform's real envelope. It is already triggered on a rising
+            // zero crossing; tapering the entire 24 ms window made the centre unnaturally bulge.
+            pts[k++] = {area.x + u * area.w, y0 - w[j] * A * gain};
         }
         if (step > 1 && (n - 1) % step != 0) pts[k++] = {area.right(), y0};   // the end on the line
         return k;
     };
-    const float trailAlpha[kTrail] = {0.26f, 0.16f, 0.09f, 0.05f};
+    const float trailAlpha[kTrail] = {0.17f, 0.075f, 0.03f};
     for (int k = static_cast<int>(trail_.size()) - 1; k >= 0; --k) {
         const size_t n = shape(trail_[static_cast<size_t>(k)], 1.f - 0.04f * static_cast<float>(k + 1), 2);
         c.polyline(pts.data(), n, acc.withAlpha(trailAlpha[k] * alpha), 1.5f);
@@ -602,9 +603,9 @@ void Visualizer::renderCurtains(Canvas& c, int w, int h) {
     };
     const float k = light ? 0.72f : 1.f;
     const Ribbon rb[3] = {
-        {0.60f, 0.27f, 0.050f, 0.55f, 0.016f, 0.020f, 2.1f, 0.050f, 3.0f, 0.030f, 7.0f, 0.070f, 0.74f * k},
-        {0.50f, 0.22f, 0.045f, 0.85f, -0.022f, 0.020f, 2.7f, 0.040f, 4.2f, -0.045f, 9.0f, 0.090f, 0.62f * k},
-        {0.41f, 0.17f, 0.035f, 1.25f, 0.030f, 0.015f, 3.4f, 0.060f, 5.5f, 0.060f, 11.0f, -0.080f, 0.54f * k},
+        {0.60f, 0.27f, 0.050f, 0.55f, 0.016f, 0.020f, 2.1f, 0.050f, 3.0f, 0.030f, 7.0f, 0.070f, 0.70f * k},
+        {0.50f, 0.22f, 0.045f, 0.85f, -0.022f, 0.020f, 2.7f, 0.040f, 4.2f, -0.045f, 9.0f, 0.090f, 0.58f * k},
+        {0.41f, 0.17f, 0.035f, 1.25f, 0.030f, 0.015f, 3.4f, 0.060f, 5.5f, 0.060f, 11.0f, -0.080f, 0.50f * k},
     };
     const float T = static_cast<float>(drift_);
     if (curtainW_ != w || curtainH_ != h) {
@@ -619,7 +620,13 @@ void Visualizer::renderCurtains(Canvas& c, int w, int h) {
         const float u = static_cast<float>(x) / static_cast<float>(std::max(1, w - 1));
         for (int i = 0; i < 3; ++i) {
             const Ribbon& b = rb[i];
-            yk[i] = b.base + b.amp1 * std::sin(twoPi * (b.f1 * u + b.s1 * T + 0.3f * i)) + b.amp2 * std::sin(twoPi * (b.f2 * u - b.s2 * T));
+            // Each spectral range gently bends its own curtain as well as brightening it.
+            // The analyzer's energy smoothing keeps this movement fluid rather than flickery.
+            const float response = std::clamp(energy[static_cast<size_t>(i)], 0.f, 1.f);
+            const float shape = 0.72f + 0.72f * response;
+            yk[i] = b.base - 0.012f * response +
+                    b.amp1 * shape * std::sin(twoPi * (b.f1 * u + b.s1 * T + 0.3f * i)) +
+                    b.amp2 * (0.8f + 0.4f * response) * std::sin(twoPi * (b.f2 * u - b.s2 * T));
             const float r = 0.5f + 0.5f * std::sin(twoPi * (b.r1 * u + b.rs1 * T)) * std::sin(twoPi * (b.r2 * u - b.rs2 * T + 0.17f * i));
             ray[i] = 0.45f + 0.55f * r * r;
             gain[i] = (0.2f + 0.8f * energy[static_cast<size_t>(i)]) * b.alpha;
@@ -634,7 +641,8 @@ void Visualizer::renderCurtains(Canvas& c, int w, int h) {
             if (mask > 0.001f) {
                 for (int i = 0; i < 3; ++i) {
                     const float d = yk[i] - v;   // > 0: above the lower edge
-                    const float e = d >= 0 ? ex(d * inv[i]) : ex((d * 55.f) * (d * 55.f));
+                    // A soft underside avoids the hard, cut-out edge of a flat ribbon.
+                    const float e = d >= 0 ? ex(d * inv[i]) : ex((d * 38.f) * (d * 38.f));
                     const float a = std::min(1.f, e * ray[i] * gain[i] * mask);
                     const Color& tc = tone[static_cast<size_t>(i)];
                     r = tc.r * a + (1.f - a) * r;
