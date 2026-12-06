@@ -745,6 +745,9 @@ void Player::previous() {
                 pos_ = wrapped;
                 loadCurrent(0, true);
             }
+        } else if (repeat_ == RepeatMode::One) {
+            seek(0);
+            if (status_ == Status::Paused) play();
         } else if (remote_ && !remote_->requiresStream()) {
             remote_->skipPrevious();
         } else {
@@ -1405,13 +1408,21 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
     if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
 
     int slot = -1;
-    // Spotify Autoplay and the native Next button should move forward through the upcoming queue.
-    // Do not match an old item from the played history: recommendations can legitimately repeat songs.
+    int queuedSlot = -1;
+    // Spotify Autoplay and native Next advance through upcoming catalog items. However, an explicit
+    // Play Next / Enqueue from ShadeTube is higher priority even when Spotify picks a later context row.
+    // Never search played history: recommendations can legitimately repeat songs.
     for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
-        if (sameRemoteTrack(items_[order_[i]], track)) {
-            slot = i;
-            break;
-        }
+        const Track& candidate = items_[order_[i]];
+        if (queuedSlot < 0 && candidate.queued && candidate.playable && !skipped(i))
+            queuedSlot = i;
+        if (slot < 0 && sameRemoteTrack(candidate, track)) slot = i;
+    }
+
+    if (queuedSlot >= 0 && (slot < 0 || queuedSlot < slot)) {
+        pos_ = queuedSlot;
+        loadCurrent(0, true);
+        return;
     }
 
     if (slot >= 0) {

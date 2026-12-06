@@ -352,6 +352,24 @@ void testRemoteOutputContract() {
     drainUi();
     CHECK(output->skipNextCalls == 1);
 
+    // A manually queued song must beat a Spotify selection of a later context item.
+    const Track contextFirst = spotifyTrack("spotify:track:9999999999999999999991", "Context first");
+    const Track contextLater = spotifyTrack("spotify:track:9999999999999999999992", "Context later");
+    const Track manualNext = spotifyTrack("spotify:track:9999999999999999999993", "Manual next");
+    player.playContext({contextFirst, contextLater}, 0, {"queued-priority", L"Queued priority"});
+    drainUi();
+    player.enqueue({manualNext});
+    drainUi();
+    Track spotifyPickedLater = contextLater;
+    spotifyPickedLater.id = "spotify:external:context-later";
+    spotifyPickedLater.spotifyUri.clear();
+    const size_t beforeManualPriority = output->opened.size();
+    output->reportTrackChanged(spotifyPickedLater);
+    drainUi();
+    CHECK(player.current() && player.current()->id == manualNext.id);
+    CHECK(output->opened.size() == beforeManualPriority + 1);
+    CHECK(output->opened.back().uri == manualNext.id);
+
     // If Spotify repeats a previously played item, it must be displayed as an external selection
     // rather than rewinding the visible queue to an earlier slot.
     const Track historyOne = spotifyTrack("spotify:track:7777777777777777777777", "Previously played");
@@ -380,6 +398,18 @@ void testRemoteOutputContract() {
     const auto restoredQueue = st::player::QueueSet::stateFromJson(savedJson);
     CHECK(restoredQueue.items.size() == 1);
     CHECK(restoredQueue.items.front().id == historyOne.id);
+
+    // Repeat One loops the current item; Previous at the beginning must not jump into Spotify history.
+    player.playContext({historyOne}, 0, {"repeat-one", L"Repeat One"});
+    drainUi();
+    player.setRepeat(st::RepeatMode::One);
+    const int seekBeforeRepeatOnePrevious = output->seekCalls;
+    const int nativePreviousBeforeRepeatOne = output->skipPreviousCalls;
+    player.previous();
+    drainUi();
+    CHECK(output->seekCalls == seekBeforeRepeatOnePrevious + 1);
+    CHECK(output->skipPreviousCalls == nativePreviousBeforeRepeatOne);
+    player.setRepeat(st::RepeatMode::Off);
 
     // Repeat All belongs to ShadeTube's active context; Next and Previous must wrap locally.
     player.playContext({historyOne, historyTwo}, 0, {"repeat-all", L"Repeat All"});
