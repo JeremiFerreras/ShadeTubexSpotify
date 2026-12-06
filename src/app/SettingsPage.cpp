@@ -360,24 +360,10 @@ private:
         buildPrivateSessionRows(c, rebuilder());   // Gizli oturum: when it ends (app/PrivateSessionUi.cpp)
         buildArtistEventsRows(c, rebuilder());   // concerts and upcoming releases (app/ArtistEventsUi)
 
-        c = card("playback", "play", tr(L"Oynatma"), tr(L"Ses kalitesi, sonsuz çalma, yedek kaynak"));
+        c = card("playback", "play", tr(L"Oynatma"), tr(L"Spotify Desktop ve çalma sırası"));
         {
-            auto* row = c->add<SettingRow>(tr(L"Ses kalitesi"), tr(L"Yüksek: en yüksek bit hızı (Opus 160 / AAC 128). "
-                                                                   L"Veri tasarrufu: en fazla 128 kbps AAC."));
-            auto* seg = row->control<Segmented>(220.f, std::vector<std::wstring>{tr(L"Yüksek"), tr(L"Veri tasarrufu")},
-                                                s.quality == AudioQuality::High ? 0 : 1);
-            seg->onChange = [](int i) {
-                Settings::get().quality = i == 0 ? AudioQuality::High : AudioQuality::Normal;
-                Settings::get().markDirty();
-            };
-            toggle(c, tr(L"Sonraki şarkıyı önceden hazırla"),
-                   tr(L"Parça bitmeden 25 saniye önce sıradaki şarkı YouTube'da bulunur ve arabelleğe alınır: "
-                      L"kesintisiz geçiş."),
-                   s.preloadNext, [](bool v) { Settings::get().preloadNext = v; });
-
             buildEndlessPlaybackRows(c, rebuilder());
             buildSmartShuffleRows(c, rebuilder());
-            buildAltSourceRows(c, rebuilder());
             buildPreviewRows(c, rebuilder());
             buildVideoRows(c, rebuilder());
             buildAudioFocusRows(c, rebuilder());   // headphones / Bluetooth gone, calls (app/AudioFocusUi.cpp)
