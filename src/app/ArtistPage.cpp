@@ -145,8 +145,8 @@ public:
         follow_->setLabel(f ? tr(L"Takip ediliyor") : tr(L"Takip et"));
         follow_->setIcon(f ? "check" : "");
         follow_->setActive(f);
-        // Spotify's artist radio, or YouTube Music's (the artist's mix).
-        radio_->setVisible(radioAvailable() && (artist_.id.rfind("spotify:artist:", 0) == 0 || source::isYtmId(artist_.id)) &&
+        // Only Spotify artists expose the supported radio action in this build.
+        radio_->setVisible(radioAvailable() && artist_.id.rfind("spotify:artist:", 0) == 0 &&
                            !radioSeed(artist_.id).empty());
         blockBtn_->setVisible(blocked());
         requestLayout();
