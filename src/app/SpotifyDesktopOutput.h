@@ -85,6 +85,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::condition_variable shutdownCondition_;
+    std::condition_variable windowHideWake_;
     std::deque<Command> commands_;
     std::optional<Request> request_;
     audio::EngineEvents events_;
@@ -92,6 +93,7 @@ private:
     std::function<void(bool, int)> playbackModesChangedHandler_;
     std::atomic<uint64_t> playbackModesHandlerGeneration_{0};
     std::jthread worker_;
+    std::jthread windowHider_; // hides Spotify windows without waiting for the media-session worker
 
     std::atomic<uint64_t> tag_{0};
     std::atomic<int64_t> positionBaseMs_{0};
@@ -100,6 +102,7 @@ private:
     std::atomic<bool> playing_{false};
     // Grace deadline used for faster window-hiding polls after startup or Spotify URI activation.
     std::atomic<uint64_t> hideWindowsUntilMs_{0};
+    std::atomic<uint64_t> hideWakeGeneration_{0};
     std::chrono::steady_clock::time_point positionAt_{};
     bool volumeDirty_ = true;
     bool shutdownRequested_ = false;
