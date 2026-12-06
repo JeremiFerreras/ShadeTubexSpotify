@@ -1,9 +1,7 @@
 #include "app/ConnectScreen.h"
 
 #include "app/Accounts.h"
-#include "app/Source.h"
 #include "core/I18n.h"
-#include "core/Settings.h"
 #include "core/Utf.h"
 #include "gfx/Theme.h"
 #include "spotify/Session.h"
@@ -38,16 +36,6 @@ std::wstring heroLine(int line) {
     return line == 0 ? s.substr(0, br) : s.substr(br + 1);
 }
 
-// "Keşfet" without Spotify: the open catalog to browse (Settings::openCatalog), then the overlay goes.
-void explore(const char* catalog) {
-    auto& s = Settings::get();
-    if (s.openCatalog != catalog) {
-        s.openCatalog = catalog;
-        s.markDirty();
-    }
-    source::applyOpenCatalog(true);
-    if (ctx().showConnect) ctx().showConnect(false);
-}
 } // namespace
 
 ConnectScreen::ConnectScreen()
@@ -58,33 +46,23 @@ ConnectScreen::ConnectScreen()
       tag_(toUpperTr(tr(L"SPOTUBE MANTIĞI · NATIVE · GTK 4 · CAIRO")), type::monoLabel),   // the window and renderer
 #endif
       title1_(heroLine(0), type::displayL), title2_(heroLine(1), type::displayL.withWeight(300)),
-      subtitle_(tr(L"Spotify kitaplığın, çalma listelerin ve aramaların burada. Sesler YouTube'dan akar — "
-                   L"reklamsız, hesap kısıtlaması olmadan."),
+      subtitle_(tr(L"Spotify kitaplığın, çalma listelerin ve aramaların burada."),
                 type::bodyL, wrapOpts(4)),
-      stepsHead_(toUpperTr(tr(L"NASIL ÇALIŞIR")), type::monoLabel),
-      // Not upper-cased: Turkish casing would spell the brand "SPOTİFY".
-      without_(tr(L"Spotify olmadan keşfet"), type::caption) {
+      stepsHead_(toUpperTr(tr(L"NASIL ÇALIŞIR")), type::monoLabel) {
     steps_[0] = gfx::Text(tr(L"Spotify hesabınla giriş yap — şifren ShadeTube'a değil, doğrudan Spotify'a gider."),
                           type::body, wrapOpts(3));
     steps_[1] = gfx::Text(tr(L"Profilin, çalma listelerin, kaydettiğin albümler ve takip ettiğin sanatçılar gelsin."),
                           type::body, wrapOpts(3));
-    steps_[2] = gfx::Text(tr(L"Bir şarkı çal: eşleşen YouTube kaydından, kesintisiz çalar."), type::body, wrapOpts(3));
+    steps_[2] = gfx::Text(tr(L"Seçtiğin Spotify şarkıları resmi Spotify uygulamasında çalınır."), type::body, wrapOpts(3));
 
     connect_ = add<Button>(ButtonKind::Primary, tr(L"Spotify ile bağlan"), "spotify-link");
     // Where the login window can't reach Spotify: the sp_dc from a browser, pasted in Ayarlar (app/Accounts).
     cookie_ = add<Button>(ButtonKind::Ghost, tr(L"Çerezle giriş yap"));
     cookie_->setTooltip(tr(L"Giriş penceresi Spotify'a ulaşamıyorsa: tarayıcıdaki sp_dc çerezini yapıştır"));
     cookie_->onClick = [] { accounts::openCookieLogin(); };
-    // Without Spotify: YouTube Music's catalog (songs pinned to their own recordings) or MusicBrainz' open data.
-    ytm_ = add<Button>(ButtonKind::Secondary, tr(L"YouTube Music ile keşfet"), "youtube-source");
-    ytm_->setTooltip(tr(L"Google hesabı gerekmez: arama, albümler, sanatçılar, listeler ve radyo YouTube Music'ten gelir"));
-    skip_ = add<Button>(ButtonKind::Ghost, tr(L"MusicBrainz ile keşfet"));
-    skip_->setTooltip(tr(L"Açık müzik veritabanı: MusicBrainz ve ListenBrainz"));
     connect_->onClick = [] {
         if (ctx().startSpotifyLogin) ctx().startSpotifyLogin();
     };
-    ytm_->onClick = [] { explore("ytmusic"); };
-    skip_->onClick = [] { explore("musicbrainz"); };
 
     // Reflect the "Bağlanıyor…" state and disable the button while a token is being minted.
     if (ctx().session)
@@ -125,10 +103,10 @@ void ConnectScreen::layout() {
         stepsH += stepH[i] + (i < 2 ? 14 : 0);
     }
     const float connectH = gfx::metrics::pillH + 8;
-    const float btnW = std::min(std::max({connect_->naturalWidth(), ytm_->naturalWidth(), 220.f}), colW);
+    const float btnW = std::min(std::max(connect_->naturalWidth(), 220.f), colW);
     // "Çerezle giriş yap" beside the button when the column has room for it, else on a line of its own under it.
     const bool cookieBeside = btnW + 8 + cookie_->naturalWidth() <= colW;
-    const float colH = 16 + 18 + stepsH + 36 + connectH + 20 + 16 + 10 + gfx::metrics::pillH + 8 + gfx::metrics::ghostH +
+    const float colH = 16 + 18 + stepsH + 36 + connectH + 20 +
                        (cookieBeside ? 0.f : gfx::metrics::ghostH);
 
     // Short windows (150 % zoom, small screens): the brand lockup goes, the title bar already names the app.
@@ -161,13 +139,7 @@ void ConnectScreen::layout() {
         cookie_->setRect({colX - 12, y, cookie_->naturalWidth(), gfx::metrics::ghostH});
         y += gfx::metrics::ghostH + 16;
     }
-    // "Spotify olmadan keşfet" (painted), then the two open catalogs.
-    withoutR_ = {colX, y, colW, 16};
-    y += 16 + 10;
-    ytm_->setRect({colX, y, btnW, gfx::metrics::pillH});
-    y += gfx::metrics::pillH + 8;
-    // The Ghost button's label lines up with the column (its pill bleeds 12 DIP to the left, like its hover fill).
-    skip_->setRect({colX - 12, y, skip_->naturalWidth(), gfx::metrics::ghostH});
+
 }
 
 void ConnectScreen::paint(ui::Canvas& c) {
@@ -202,7 +174,6 @@ void ConnectScreen::paint(ui::Canvas& c) {
                gfx::TextAlign::Center);
         c.text(steps_[i], s, col.fgPrimary);
     }
-    c.text(without_, at(withoutR_), col.fgTertiary);
     paintChildren(c);
 }
 
