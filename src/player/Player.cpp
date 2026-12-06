@@ -1263,21 +1263,41 @@ void Player::onRemotePlaybackModesChanged(bool shuffle, int repeatMode) {
 }
 
 void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
-    if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
+    if (!remote_ || remote_->requiresStream() || tag == 0 || track.name.empty()) return;
+
+    // A nonzero high-range tag denotes Spotify playback discovered independently of a
+    // ShadeTube open() request. Adopt it only while the remote output still owns that exact
+    // session tag; an explicit load resolving in the player always takes precedence.
+    const bool passiveAdoption = tag != currentTag_;
+    if (passiveAdoption) {
+        if (track.id.rfind("spotify:external:", 0) != 0 || remote_->currentTag() != tag ||
+            status_ == Status::Resolving)
+            return;
+        if (resolveCts_) resolveCts_->cancel();
+        dropPrepared();
+        currentTag_ = tag;
+        loadStartedAt_ = 0;
+        spotifyResolvePaused_ = false;
+        pendingSeekMs_ = -1;
+        lastError_.clear();
+    }
 
     int slot = -1;
     int queuedSlot = -1;
     // Spotify Autoplay and native Next may select any upcoming context item. An explicit
-    // Play Next / Enqueue from ShadeTube always has priority, even after shuffle or reordering.
-    // Never search played history: recommendations can legitimately repeat songs.
-    for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
+    // Play Next / Enqueue from ShadeTube always has priority for an owned playback request.
+    // A newly discovered passive session is different: mirror what Spotify is already playing
+    // instead of interrupting it to force ShadeTube's queued item.
+    // Never search played history for an ordinary in-request track change.
+    const int firstCandidate = passiveAdoption ? std::max(pos_, 0) : std::max(pos_ + 1, 0);
+    for (int i = firstCandidate; i < static_cast<int>(order_.size()); ++i) {
         const Track& candidate = items_[order_[i]];
         if (queuedSlot < 0 && candidate.queued && candidate.playable && !skipped(i))
             queuedSlot = i;
         if (slot < 0 && sameRemoteTrack(candidate, track)) slot = i;
     }
 
-    if (queuedSlot >= 0 && queuedSlot != slot) {
+    if (!passiveAdoption && queuedSlot >= 0 && queuedSlot != slot) {
         pos_ = queuedSlot;
         loadCurrent(0, true);
         return;
