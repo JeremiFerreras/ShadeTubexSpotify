@@ -850,15 +850,6 @@ void App::showShell() {
     initFeatures();
     ui::startScrollDemo(*window_);   // dev: SHADETUBE_SCROLL_DEMO (docs/DEVELOPMENT.md 5.4)
     commands::initSystemFeatures();   // key bindings cleanup + the "Windows ile başlat" Run value
-    // Lyrics are timed to the song: the parts of a music video SponsorBlock skips (intro skits, sponsor spots) aren't
-    // in it, so they come out of the lyrics' clock.
-    setLyricsExtraProvider([this] {
-        lyrics::Ranges extra;
-        const auto m = player_ ? player_->currentMatch() : std::nullopt;
-        if (!m || m->videoId != sponsor_.videoId() || !Settings::get().sponsorBlockEnabled) return extra;
-        for (const auto& s : sponsor_.segments()) extra.emplace_back(s.startMs, s.endMs);
-        return extra;
-    });
     wireSession();
     // Restore a saved sp_dc (starts a background token + library fetch). With no session and not in preview,
     // greet the user with the connect screen; they can still choose "Spotify olmadan keşfet".
@@ -941,13 +932,6 @@ void App::showShell() {
 
 void App::wirePlayer() {
     player_->onChanged = [this] {
-        // SponsorBlock follows the YouTube video that is actually playing ("" while resolving or for an offline
-        // file). Same id = no-op. `enabled` is synced first so a user who turned it off never triggers a lookup.
-        {
-            sponsor_.enabled = Settings::get().sponsorBlockEnabled;
-            const auto m = player_->currentMatch();
-            sponsor_.setVideo(m ? m->videoId : std::string{}, m ? m->durationSec * 1000LL : 0);
-        }
         syncSmtc();
         syncThumbBar();
         // End of the queue is Status::Idle (current() is kept), so treat Idle as "stopped" for scrobbling.
@@ -1005,20 +989,6 @@ void App::wirePlayer() {
         syncTray();
         if (window_) window_->invalidate();
     });
-    // A song in the song cache keeps its video's SponsorBlock segments: an offline play skips the same parts.
-    sponsor_.stored = [this](const std::string& videoId, const std::string& key) {
-        return audioCache_ ? audioCache_->sponsor(videoId, key) : std::nullopt;
-    };
-    sponsor_.onFetched = [this](const std::string& videoId, const std::string& key, const std::string& json) {
-        if (audioCache_) audioCache_->setSponsor(videoId, key, json);
-    };
-    // Song preview (app/Preview): about 35 % in, past a SponsorBlock segment this session already knows of the video.
-    player_->previewStartFor = [this](const catalog::Track&, const youtube::Match* m, int64_t durationMs) {
-        std::vector<std::pair<int64_t, int64_t>> skip;
-        if (m && Settings::get().sponsorBlockEnabled)
-            for (const auto& s : sponsor_.knownSegments(m->videoId, m->durationSec * 1000LL)) skip.emplace_back(s.startMs, s.endMs);
-        return preview::startPoint(durationMs, skip);
-    };
     // Offline: play a downloaded track from its file instead of resolving YouTube.
     player_->localFileFor = [](const std::string& id) -> std::wstring {
         const auto* it = ctx().downloads.item(id);
@@ -1073,33 +1043,6 @@ void App::syncDiscord() {
     const auto* img = catalog::pickImage(shown.album.images, 300);
     discord_->setActivity(shown.name, shown.artistLine(), shown.album.name, img ? img->url : std::string{}, start,
                           dur > 0 ? start + dur : 0);
-}
-
-bool App::sponsorActive() const {
-    return player_ && player_->status() == player::Status::Playing && Settings::get().sponsorBlockEnabled &&
-           sponsor_.segmentCount() > 0;
-}
-
-void App::sponsorTick() {
-    sponsor_.enabled = Settings::get().sponsorBlockEnabled;   // toggle takes effect immediately
-    if (!player_ || player_->status() != player::Status::Playing) return;
-    if (together::guest()) return;   // listen together: the host's skips arrive as its position
-    const auto m = player_->currentMatch();
-    if (!m || m->videoId != sponsor_.videoId()) return;       // offline file / resolving / not synced yet
-    const int64_t pos = player_->positionMs();
-    const auto target = sponsor_.check(pos);
-    if (!target) return;
-    // Player::seek clamps to durationMs()-250. Never seek backwards: landing before the segment would re-arm it
-    // and replay the same stretch forever (engine duration may still be the shorter catalog hint).
-    if (std::min<int64_t>(*target + 50, player_->durationMs() - 250) <= pos) return;
-    const auto* seg = sponsor_.lastSkipped();                  // read before seek(): seek() fires onChanged
-    const std::string cat = seg ? seg->category : std::string{};
-    player_->seek(*target + 50);
-    toast(cat == "music_offtopic" ? tr(L"Müzik dışı bölüm atlandı")
-          : cat == "sponsor"      ? tr(L"Sponsor bölümü atlandı")
-          : cat == "selfpromo"    ? tr(L"Tanıtım bölümü atlandı")
-          : cat == "interaction"  ? tr(L"Abone ol hatırlatması atlandı")
-                                  : tr(L"Konu dışı bölüm atlandı"));
 }
 
 void App::syncAccent(const catalog::Track& t) {
@@ -1256,7 +1199,6 @@ void App::housekeeping() {
         if (player_ && player_->onChanged) player_->onChanged();
     }
     if (matcher_) matcher_->flush();
-    // The song cache's index: plays and SponsorBlock data only mark it (written on a worker).
     if (audioCache_ && audioCache_->dirty()) background(Priority::Low, [cache = audioCache_.get()] { cache->flush(); });
     if (session_) session_->maybeRefresh();
     // Dev: --open-link, once a saved Spotify session has finished connecting (its login re-applies the start route) or
@@ -1619,7 +1561,6 @@ int App::run() {
     const double start = ui::frame::realNow();
     double nextHousekeeping = start + 2000;
     double nextSmtc = start + 1000;   // SMTC timeline refresh while playing
-    double nextSponsor = start;       // SponsorBlock check, 4x per second while playing
     bool shot = false;
     bool themeSwitched = options_.themeSwitchAtMs <= 0;
     bool toasted = options_.toastAtMs <= 0 || options_.toastText.empty();
@@ -1659,10 +1600,7 @@ int App::run() {
             syncThumbBar();   // taskbar progress (unchanged values cost nothing)
             nextSmtc = now + 1000;
         }
-        if (now >= nextSponsor) {
-            sponsorTick();
-            nextSponsor = now + 250;
-        }
+
         const double iconsWake = syncAccentIcons();
         if (hoverAt && now - start >= hoverAt->second) {   // dev: SHADETUBE_HOVER_AT
             window_->simulateHover(hoverAt->first);
@@ -1724,7 +1662,6 @@ int App::run() {
         if (mini_) wake = std::min(wake, mini_->window()->nextWakeMs());
         for (size_t i = 2; i < windowCount; ++i) wake = std::min(wake, windows[i]->nextWakeMs());
         if (player_ && player_->isPlaying()) wake = std::min(wake, nextSmtc);   // paused: idle stays 0% CPU
-        if (sponsorActive()) wake = std::min(wake, nextSponsor);
         wake = std::min(wake, iconsWake);
         if (hoverAt) wake = std::min(wake, start + hoverAt->second);
         if (options_.screenshotAfterMs > 0 && !shot) wake = std::min(wake, start + options_.screenshotAfterMs);
@@ -1737,7 +1674,6 @@ int App::run() {
         // app's next scheduled work.
         double wake = nextHousekeeping;
         if (player_ && player_->isPlaying()) wake = std::min(wake, nextSmtc);   // paused: idle stays 0% CPU
-        if (sponsorActive()) wake = std::min(wake, nextSponsor);
         wake = std::min(wake, iconsWake);
         if (hoverAt) wake = std::min(wake, start + hoverAt->second);
         if (options_.screenshotAfterMs > 0 && !shot) wake = std::min(wake, start + options_.screenshotAfterMs);
