@@ -838,11 +838,12 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                 if (!event) hr = HRESULT_FROM_WIN32(GetLastError());
             }
             if (SUCCEEDED(hr) && format && event) {
-                constexpr REFERENCE_TIME kLoopbackBuffer = 40 * 10'000;
+                // Shared-mode event-driven WASAPI streams require both duration parameters to be zero.
+                // Passing a fixed 40 ms duration makes Initialize fail on this configuration.
                 hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                         AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
                                             AUDCLNT_STREAMFLAGS_NOPERSIST,
-                                        kLoopbackBuffer, 0, format, nullptr);
+                                        0, 0, format, nullptr);
             }
             if (SUCCEEDED(hr) && event) hr = client->SetEventHandle(event);
             if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
@@ -862,6 +863,7 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                 loggedCaptureFailure = false;
                 activeProcessId = processId;
                 std::vector<float> mono;
+                bool loggedFirstPacket = false;
                 auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 while (!stop.stop_requested()) {
                     const DWORD wait = WaitForSingleObject(event, 100);
@@ -893,9 +895,11 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                         DWORD flags = 0;
                         hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
                         if (FAILED(hr)) break;
+                        float peak = 0.f;
                         if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
                             visualizerSpectrum_.pushSilence(frames);
                         } else if (decodeLoopbackMono(data, frames, format, mono)) {
+                            for (const float sample : mono) peak = std::max(peak, std::fabs(sample));
                             visualizerSpectrum_.push(mono.data(), mono.size(), 1);
                         } else {
                             hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
@@ -903,6 +907,11 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                         if (SUCCEEDED(hr) && frames > 0) {
                             visualizerLastSampleMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_release);
+                            if (!loggedFirstPacket) {
+                                ST_LOG_INFO("visualizer", "Spotify process-loopback first packet: {} frames, flags 0x{:08X}, peak {:.4f}",
+                                            frames, flags, peak);
+                                loggedFirstPacket = true;
+                            }
                         }
                         const HRESULT releaseResult = capture->ReleaseBuffer(frames);
                         if (FAILED(hr) || FAILED(releaseResult)) {
