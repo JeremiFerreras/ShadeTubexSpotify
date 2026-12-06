@@ -1211,10 +1211,12 @@ PlayerBar::PlayerBar()
     heart_->onClick = [] {
         const auto* t = ctx().player->current();
         if (!t) return;
+#ifndef _WIN32
         if (catalog::isRadioId(t->id)) {   // a station: the heart is the radio favorite
             if (const auto* s = radio::store().find(radio::uuidOf(t->id))) radio::store().toggleFavorite(*s);
             return;
         }
+#endif
         ctx().library.toggleLiked(*t);
     };
     lyrics_->onClick = [this] { ctx().toggleNowPlaying(!nowPlaying_); };
@@ -1285,7 +1287,11 @@ void PlayerBar::sync() {
     const auto rep = p ? p->repeat() : RepeatMode::Off;
     repeat_->setActive(rep != RepeatMode::Off);
     repeat_->setIcon(rep == RepeatMode::One ? "repeat-one" : "repeat");
+#ifdef _WIN32
+    const bool liked = t && ctx().library.isLiked(t->id);
+#else
     const bool liked = t && (live_ ? radio::store().isFavorite(radio::uuidOf(t->id)) : ctx().library.isLiked(t->id));
+#endif
     heart_->setIcon(liked ? "heart-filled" : "heart");
     heart_->setActive(liked);
     // Liked / unliked while it plays (the heart, a row's heart, Ctrl+L, a menu, the phone): the feedback. Another song
