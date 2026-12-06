@@ -99,7 +99,9 @@ Station stationFromJson(const nlohmann::json& j);                 // throws on a
 // A station plays as a catalog::Track with id "radio:<stationuuid>", the station name as title, "Country · tags" as
 // the artist line, the favicon as the album image and no duration.
 inline constexpr std::string_view kIdPrefix = "radio:";
-bool isStationId(std::string_view trackId);
+inline bool isStationId(std::string_view trackId) {
+    return trackId.size() > kIdPrefix.size() && trackId.starts_with(kIdPrefix);
+}
 std::string uuidOf(std::string_view trackId);   // "" when not a station id
 catalog::Track toTrack(const Station& s);
 std::vector<catalog::Track> toTracks(const std::vector<Station>& stations);
