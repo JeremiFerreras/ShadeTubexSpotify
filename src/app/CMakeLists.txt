@@ -87,6 +87,14 @@ if(WIN32)
     set(ST_APP_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/ShadeTube.manifest")
 endif()
 
+# The Spotify Desktop Windows target has no access to decoded Spotify audio or local-audio analysis.
+# Keep catalog/rule-list APIs available with empty facts; the YouTube/local-file analyzer remains non-Windows only.
+if(WIN32)
+    set(ST_BPM_SOURCE BpmSpotify.cpp Bpm.h)
+else()
+    set(ST_BPM_SOURCE Bpm.cpp Bpm.h)
+endif()
+
 add_executable(ShadeTube WIN32
     main.cpp
     AboutSettings.cpp
@@ -97,7 +105,7 @@ add_executable(ShadeTube WIN32
     AppContext.cpp AppContext.h
     CatalogJson.cpp CatalogJson.h
     Blacklist.cpp Blacklist.h
-    Bpm.cpp Bpm.h
+    ${ST_BPM_SOURCE}
     BpmStore.cpp BpmStore.h
     ArtistPage.cpp
     BrowseModel.cpp BrowseModel.h

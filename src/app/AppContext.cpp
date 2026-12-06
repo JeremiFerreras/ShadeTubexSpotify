@@ -354,12 +354,38 @@ const std::vector<Track>* Library::playlistTracks(const std::string& id) const {
 
 static std::filesystem::path coverDir() { return paths::appData() / L"playlist-covers"; }
 
+#ifdef _WIN32
+// LocalLibrary.cpp is intentionally excluded from the Spotify Desktop Windows target.
+// Keep custom playlist covers readable without linking the legacy local-audio library.
+static std::string playlistCoverFileUrl(const std::wstring& path) {
+    std::string value = toUtf8(path);
+    std::replace(value.begin(), value.end(), '\\', '/');
+    std::string url = "file:///";
+    constexpr char hex[] = "0123456789ABCDEF";
+    for (const unsigned char c : value) {
+        const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                          (c >= '0' && c <= '9') || c == '/' || c == ':' ||
+                          c == '-' || c == '_' || c == '.' || c == '~';
+        if (safe) {
+            url.push_back(static_cast<char>(c));
+        } else {
+            url.push_back('%');
+            url.push_back(hex[c >> 4]);
+            url.push_back(hex[c & 15]);
+        }
+    }
+    return url;
+}
+#else
+static std::string playlistCoverFileUrl(const std::wstring& path) { return local::fileUrl(path); }
+#endif
+
 void Library::refreshPlaylistMeta(Playlist& p) {
     const auto& tracks = playlistTracks_[p.id];
     p.totalTracks = static_cast<int>(tracks.size());
     p.images.clear();
     if (auto c = covers_.find(p.id); c != covers_.end()) {   // the user's own picture
-        p.images.push_back({local::fileUrl(c->second), 0, 0});
+        p.images.push_back({playlistCoverFileUrl(c->second), 0, 0});
         return;
     }
     for (const auto& t : tracks) {
