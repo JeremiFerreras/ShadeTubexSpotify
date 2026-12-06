@@ -27,6 +27,7 @@
 #include <functional>
 #include <limits>
 #include <vector>
+#include <thread>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -264,7 +265,7 @@ ComPtr<IMMDevice> spotifyRenderEndpoint() {
     ComPtr<IMMDeviceEnumerator> devices;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 reinterpret_cast<void**>(devices.GetAddressOf()))) || !devices)
-        return nullptr;
+        return {};
 
     const auto spotifyPids = spotifyProcessIds();
     ComPtr<IMMDeviceCollection> endpoints;
@@ -299,7 +300,7 @@ ComPtr<IMMDevice> spotifyRenderEndpoint() {
     ComPtr<IMMDevice> fallback;
     if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, &fallback)))
         return fallback;
-    return nullptr;
+    return {};
 }
 
 bool loopbackFormatIsFloat(const WAVEFORMATEX* format, bool& isFloat) {
@@ -700,7 +701,10 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
             while (!stop.stop_requested()) {
                 const DWORD wait = WaitForSingleObject(event, 100);
                 if (wait == WAIT_TIMEOUT) continue;
-                if (wait != WAIT_OBJECT_0) break;
+                if (wait != WAIT_OBJECT_0) {
+                    hr = HRESULT_FROM_WIN32(GetLastError());
+                    break;
+                }
 
                 UINT32 packetFrames = 0;
                 hr = capture->GetNextPacketSize(&packetFrames);
