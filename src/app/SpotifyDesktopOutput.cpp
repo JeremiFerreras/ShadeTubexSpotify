@@ -635,7 +635,7 @@ bool SpotifyDesktopOutput::waveform(float* samples, int count, audio::AudioEngin
     return true;
 }
 
-void SpotifyDesktopOutput::setVisualizerCaptureEnabled(bool enabled) {
+void SpotifyDesktopOutput::setLoopbackCaptureActive(bool enabled) {
     const bool wasEnabled = visualizerCaptureEnabled_.exchange(enabled, std::memory_order_acq_rel);
     if (wasEnabled == enabled) return;
 
@@ -752,6 +752,11 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
 }
 
 
+void SpotifyDesktopOutput::setVisualizerCaptureEnabled(bool enabled) {
+    visualizerCaptureRequested_.store(enabled, std::memory_order_release);
+    wake_.notify_all();
+}
+
 audio::AudioEngine::Clock SpotifyDesktopOutput::clock() const {
     audio::AudioEngine::Clock result;
     result.tag = currentTag();
@@ -820,7 +825,9 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 ? std::chrono::milliseconds(50)
                 : std::chrono::milliseconds(250);
             wake_.wait_for(lock, pollInterval, [&] {
-                return stop.stop_requested() || !commands_.empty() || volumeDirty_;
+                return stop.stop_requested() || !commands_.empty() || volumeDirty_ ||
+                   visualizerCaptureRequested_.load(std::memory_order_acquire) !=
+                       visualizerCaptureEnabled_.load(std::memory_order_acquire);
             });
             if (stop.stop_requested()) break;
             freshCommands = std::move(commands_);
@@ -1046,7 +1053,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                         positionAt_ = std::chrono::steady_clock::now();
                     }
                     playing_.store(isPlaying, std::memory_order_relaxed);
-                    captureShouldRun = isPlaying;
+                    captureShouldRun = isPlaying &&
+                        visualizerCaptureRequested_.load(std::memory_order_acquire);
 
                     if (endedGeneration != request->generation) {
                         const int state = isPlaying ? static_cast<int>(audio::State::Playing)
@@ -1109,7 +1117,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             // Without a confirmed GSMTC session, keep the volume pending; don't touch another Spotify session.
         }
 
-        setVisualizerCaptureEnabled(captureShouldRun);
+        setLoopbackCaptureActive(captureShouldRun);
         if (shuttingDown) {
             {
                 std::lock_guard lock(mutex_);
@@ -1120,7 +1128,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         }
     }
 
-    setVisualizerCaptureEnabled(false);
+    setLoopbackCaptureActive(false);
     manager = nullptr;
     winrt::uninit_apartment();
     {
