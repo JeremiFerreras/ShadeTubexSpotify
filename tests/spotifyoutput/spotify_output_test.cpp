@@ -381,16 +381,25 @@ void testRemoteOutputContract() {
     CHECK(restoredQueue.items.size() == 1);
     CHECK(restoredQueue.items.front().id == historyOne.id);
 
-    // Repeat All belongs to ShadeTube's active context; don't skip into an unrelated Spotify queue.
-    player.playContext({historyOne}, 0, {"repeat-all", L"Repeat All"});
+    // Repeat All belongs to ShadeTube's active context; Next and Previous must wrap locally.
+    player.playContext({historyOne, historyTwo}, 0, {"repeat-all", L"Repeat All"});
     drainUi();
     player.setRepeat(st::RepeatMode::All);
     const size_t beforeRepeatAll = output->opened.size();
     const int skipCallsBeforeRepeatAll = output->skipNextCalls;
-    player.next();
+    const int previousCallsBeforeRepeatAll = output->skipPreviousCalls;
+    player.next(); // second item
     drainUi();
-    CHECK(output->opened.size() == beforeRepeatAll + 1);
+    CHECK(player.current() && player.current()->id == historyTwo.id);
+    player.next(); // wrap to first
+    drainUi();
+    CHECK(player.current() && player.current()->id == historyOne.id);
+    player.previous(); // wrap back to last
+    drainUi();
+    CHECK(player.current() && player.current()->id == historyTwo.id);
+    CHECK(output->opened.size() == beforeRepeatAll + 3);
     CHECK(output->skipNextCalls == skipCallsBeforeRepeatAll);
+    CHECK(output->skipPreviousCalls == previousCallsBeforeRepeatAll);
     player.setRepeat(st::RepeatMode::Off);
 
     int localLookups = 0;

@@ -720,7 +720,7 @@ void Player::seek(int64_t ms) {
 void Player::next() {
     if (filtered(Command::Next)) return;
     failStreak_ = 0;
-    if (current() && remote_ && !remote_->requiresStream() && repeat_ == RepeatMode::Off &&
+    if (current() && remote_ && !remote_->requiresStream() && repeat_ != RepeatMode::All &&
         playableFrom(pos_ + 1, 1) < 0) {
         remote_->skipNext();
         return;
@@ -739,8 +739,15 @@ void Player::previous() {
         return;
     }
     if (!live_ && prev < 0) {
-        if (remote_ && !remote_->requiresStream()) remote_->skipPrevious();
-        else {
+        if (repeat_ == RepeatMode::All) {
+            const int wrapped = playableFrom(static_cast<int>(order_.size()) - 1, -1);
+            if (wrapped >= 0) {
+                pos_ = wrapped;
+                loadCurrent(0, true);
+            }
+        } else if (remote_ && !remote_->requiresStream()) {
+            remote_->skipPrevious();
+        } else {
             seek(0);
             if (status_ == Status::Paused) play();
         }
