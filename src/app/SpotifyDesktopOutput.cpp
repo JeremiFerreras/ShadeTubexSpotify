@@ -1454,6 +1454,9 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
 
                             passiveMedia = key;
                             emitTrackChanged(std::move(observed), passiveTag);
+                            // The player may have reached its own queue end while Spotify kept
+                            // playing. Re-publish state with each external track change.
+                            lastPublishedState_ = -1;
                             if (newlyAdopted) {
                                 ST_LOG_INFO("spotify-desktop", "adopted Spotify playback started outside ShadeTube: {} — {}",
                                             artist, title);
