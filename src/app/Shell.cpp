@@ -441,8 +441,10 @@ private:
     // the icon's corner (the tooltip names the page).
     void paintBadge(Canvas& c, const Button* b) {
         int n = 0;
+#ifndef _WIN32
         if (b == sb_.podcasts_) n = podcastNewEpisodeCount();
-        else if (b == sb_.releases_) n = newReleasesUnseenCount();
+#endif
+        if (b == sb_.releases_) n = newReleasesUnseenCount();
         if (n <= 0) return;
         const auto& col = colors();
         const Rect br = b->rect();
@@ -535,7 +537,9 @@ public:
 private:
     bool hiddenNews() const {
         const Button* pinned = sb_.pinnedButton();
+#ifndef _WIN32
         if (sb_.podcasts_ != pinned && podcastNewEpisodeCount() > 0) return true;
+#endif
         return sb_.releases_ != pinned && newReleasesUnseenCount() > 0;   // 0 without a Spotify session
     }
 
