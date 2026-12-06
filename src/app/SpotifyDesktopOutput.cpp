@@ -318,25 +318,49 @@ private:
     ComPtr<IAudioClient> audioClient_;
 };
 
-std::vector<DWORD> spotifyActiveRenderProcessIds() {
-    // Process-loopback must target a process that actually owns an active render session.
-    // Do not guess a Spotify root process: Spotify can have independent process trees, and
-    // INCLUDE_TARGET_PROCESS_TREE only includes the chosen PID and its descendants.
-    const auto spotifyPids = spotifyProcessIds();
+std::vector<DWORD> spotifyActiveRenderProcessTreeRoots() {
+    struct ProcessInfo { DWORD parent = 0; };
+    std::unordered_map<DWORD, ProcessInfo> processes;
+    std::unordered_set<DWORD> spotifyPids;
+
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return {};
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            processes.emplace(entry.th32ProcessID, ProcessInfo{entry.th32ParentProcessID});
+            if (_wcsicmp(entry.szExeFile, L"Spotify.exe") == 0)
+                spotifyPids.insert(entry.th32ProcessID);
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
     if (spotifyPids.empty()) return {};
 
-    std::vector<DWORD> activeIds;
+    // Process-loopback captures one PID and its descendants. Find every distinct Spotify
+    // process-tree root that has an active render session, not merely the first session PID.
+    auto rootFor = [&](DWORD processId) {
+        std::unordered_set<DWORD> visited;
+        while (processId && visited.insert(processId).second) {
+            const auto it = processes.find(processId);
+            if (it == processes.end() || !spotifyPids.contains(it->second.parent)) break;
+            processId = it->second.parent;
+        }
+        return processId;
+    };
+
+    std::vector<DWORD> activeRoots;
     ComPtr<IMMDeviceEnumerator> devices;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&devices))) || !devices)
-        return activeIds;
+        return activeRoots;
 
     ComPtr<IMMDeviceCollection> endpoints;
     if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) || !endpoints)
-        return activeIds;
+        return activeRoots;
 
     UINT endpointCount = 0;
-    if (FAILED(endpoints->GetCount(&endpointCount))) return activeIds;
+    if (FAILED(endpoints->GetCount(&endpointCount))) return activeRoots;
     for (UINT i = 0; i < endpointCount; ++i) {
         ComPtr<IMMDevice> endpoint;
         if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) continue;
@@ -357,11 +381,13 @@ std::vector<DWORD> spotifyActiveRenderProcessIds() {
             if (FAILED(control.As(&control2)) || !control2) continue;
             DWORD pid = 0;
             if (FAILED(control2->GetProcessId(&pid)) || !spotifyPids.contains(pid)) continue;
-            if (std::find(activeIds.begin(), activeIds.end(), pid) == activeIds.end())
-                activeIds.push_back(pid);
+            const DWORD root = rootFor(pid);
+            if (root && std::find(activeRoots.begin(), activeRoots.end(), root) == activeRoots.end())
+                activeRoots.push_back(root);
         }
     }
-    return activeIds;
+    std::sort(activeRoots.begin(), activeRoots.end());
+    return activeRoots;
 }
 HRESULT activateSpotifyProcessLoopback(DWORD processId, ComPtr<IAudioClient>& client) {
     if (processId == 0) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
@@ -780,178 +806,208 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
     }
     const bool uninitializeCom = SUCCEEDED(comResult);
 
-    bool loggedCaptureFailure = false;
-    DWORD activeProcessId = 0;
+    struct ProcessCapture {
+        DWORD processId = 0;
+        ComPtr<IAudioClient> client;
+        ComPtr<IAudioCaptureClient> capture;
+        HANDLE event = nullptr;
+        bool started = false;
+        WAVEFORMATEX format{};
+        bool loggedFirstPacket = false;
+        bool loggedFirstSignal = false;
+        bool loggedSilence = false;
+        uint64_t packetCount = 0;
+        uint64_t silentPacketCount = 0;
+        float maxPeak = 0.f;
+    };
+
+    bool loggedNoSpotifyRenderSession = false;
+    bool loggedStartFailure = false;
     while (!stop.stop_requested()) {
-        const std::vector<DWORD> activeProcessIds = spotifyActiveRenderProcessIds();
-        if (activeProcessIds.empty()) {
-            if (!loggedCaptureFailure) {
-                ST_LOG_WARN("visualizer", "Spotify has no active Windows render-session PID yet; "
+        const std::vector<DWORD> processRoots = spotifyActiveRenderProcessTreeRoots();
+        if (processRoots.empty()) {
+            if (!loggedNoSpotifyRenderSession) {
+                ST_LOG_WARN("visualizer", "Spotify has no active Windows render-session process tree yet; "
                                           "waiting before starting process-loopback capture");
-                loggedCaptureFailure = true;
+                loggedNoSpotifyRenderSession = true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(350));
             continue;
         }
-        const DWORD processId = activeProcessIds.front();
-        if (loggedCaptureFailure) {
-            ST_LOG_INFO("visualizer", "Spotify render session found: PID {} ({} active Spotify render-session process(es))",
-                        processId, activeProcessIds.size());
+
+        std::vector<ProcessCapture> streams;
+        streams.reserve(std::min<size_t>(processRoots.size(), MAXIMUM_WAIT_OBJECTS));
+        for (const DWORD processId : processRoots) {
+            if (streams.size() >= MAXIMUM_WAIT_OBJECTS) {
+                ST_LOG_WARN("visualizer", "Spotify exposed more than {} active render process trees; "
+                                          "additional trees will not be captured", MAXIMUM_WAIT_OBJECTS);
+                break;
+            }
+
+            ProcessCapture stream;
+            stream.processId = processId;
+            HRESULT hr = activateSpotifyProcessLoopback(processId, stream.client);
+            if (SUCCEEDED(hr) && stream.client) {
+                // The process-loopback virtual endpoint does not reliably implement GetMixFormat.
+                // Follow Microsoft's ApplicationLoopback sample: request known PCM and let the
+                // audio engine convert Spotify's render stream into it.
+                stream.format.wFormatTag = WAVE_FORMAT_PCM;
+                stream.format.nChannels = 2;
+                stream.format.nSamplesPerSec = 44100;
+                stream.format.wBitsPerSample = 16;
+                stream.format.nBlockAlign = stream.format.nChannels * stream.format.wBitsPerSample / 8;
+                stream.format.nAvgBytesPerSec = stream.format.nSamplesPerSec * stream.format.nBlockAlign;
+
+                stream.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                if (!stream.event) hr = HRESULT_FROM_WIN32(GetLastError());
+                if (SUCCEEDED(hr)) {
+                    // Shared-mode event-driven WASAPI streams require both duration parameters to be zero.
+                    hr = stream.client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                                   AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                                                       AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                                   0, 0, &stream.format, nullptr);
+                }
+                if (SUCCEEDED(hr)) hr = stream.client->SetEventHandle(stream.event);
+                if (SUCCEEDED(hr)) hr = stream.client->GetService(IID_PPV_ARGS(&stream.capture));
+                if (SUCCEEDED(hr)) {
+                    hr = stream.client->Start();
+                    stream.started = SUCCEEDED(hr);
+                }
+            }
+            if (SUCCEEDED(hr) && stream.started) {
+                visualizerSpectrum_.setSampleRate(44100);
+                ST_LOG_INFO("visualizer", "Spotify process-loopback active: tree root PID {} plus children, "
+                                          "44100 Hz PCM; capturing {} active Spotify process tree(s)",
+                            processId, processRoots.size());
+                streams.push_back(std::move(stream));
+                loggedStartFailure = false;
+            } else {
+                ST_LOG_WARN("visualizer", "Spotify process-loopback could not start for tree root PID {} "
+                                          "(HRESULT 0x{:08X})", processId, static_cast<uint32_t>(hr));
+                if (stream.started && stream.client) stream.client->Stop();
+                if (stream.event) CloseHandle(stream.event);
+            }
         }
 
-        ComPtr<IAudioClient> client;
-        HRESULT hr = activateSpotifyProcessLoopback(processId, client);
-        if (SUCCEEDED(hr) && client) {
-            // The process-loopback virtual endpoint does not reliably implement GetMixFormat.
-            // Follow Microsoft's ApplicationLoopback sample: request a known PCM format and let the
-            // audio engine convert the Spotify render stream into it.
-            WAVEFORMATEX captureFormat{};
-            captureFormat.wFormatTag = WAVE_FORMAT_PCM;
-            captureFormat.nChannels = 2;
-            captureFormat.nSamplesPerSec = 44100;
-            captureFormat.wBitsPerSample = 16;
-            captureFormat.nBlockAlign = captureFormat.nChannels * captureFormat.wBitsPerSample / 8;
-            captureFormat.nAvgBytesPerSec = captureFormat.nSamplesPerSec * captureFormat.nBlockAlign;
-            WAVEFORMATEX* format = &captureFormat;
-
-            HANDLE event = nullptr;
-            ComPtr<IAudioCaptureClient> capture;
-            bool started = false;
-            event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-            if (!event) hr = HRESULT_FROM_WIN32(GetLastError());
-            if (SUCCEEDED(hr) && event) {
-                // Shared-mode event-driven WASAPI streams require both duration parameters to be zero.
-                // AUTOCONVERTPCM lets the process-loopback endpoint deliver this known PCM format.
-                hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                                            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_NOPERSIST,
-                                        0, 0, format, nullptr);
+        if (streams.empty()) {
+            if (!loggedStartFailure) {
+                ST_LOG_WARN("visualizer", "No Spotify process-loopback stream could be started; retrying");
+                loggedStartFailure = true;
             }
-            if (SUCCEEDED(hr) && event) hr = client->SetEventHandle(event);
-            if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
-            bool isFloat = false;
-            if (SUCCEEDED(hr) && (!loopbackFormatIsFloat(format, isFloat) ||
-                                  format->nChannels == 0 || format->nBlockAlign == 0))
-                hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
-            if (SUCCEEDED(hr)) {
-                hr = client->Start();
-                started = SUCCEEDED(hr);
-            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            continue;
+        }
 
-            if (SUCCEEDED(hr) && started) {
-                visualizerSpectrum_.setSampleRate(format->nSamplesPerSec);
-                ST_LOG_INFO("visualizer", "Spotify process-loopback active: render-session PID {} plus child processes, "
-                                          "{} Hz, {} channels; {} active Spotify render PID(s) detected",
-                            processId, format->nSamplesPerSec, format->nChannels, activeProcessIds.size());
-                loggedCaptureFailure = false;
-                activeProcessId = processId;
-                std::vector<float> mono;
-                bool loggedFirstPacket = false;
-                bool loggedFirstSignal = false;
-                uint64_t packetCount = 0;
-                uint64_t silentPacketCount = 0;
-                float maxObservedPeak = 0.f;
-                const auto captureStartedAt = std::chrono::steady_clock::now();
-                auto nextProcessCheck = captureStartedAt + std::chrono::seconds(2);
-                bool loggedNoPackets = false;
-                bool loggedOnlySilence = false;
-                while (!stop.stop_requested()) {
-                    const DWORD wait = WaitForSingleObject(event, 100);
-                    if (wait == WAIT_TIMEOUT) {
-                        // Spotify can be relaunched while ShadeTube stays open. Re-check the
-                        // exact process that owns an active render session, not an arbitrary root.
-                        const auto now = std::chrono::steady_clock::now();
-                        if (!loggedNoPackets && !loggedFirstPacket &&
-                            now - captureStartedAt >= std::chrono::seconds(3)) {
-                            ST_LOG_WARN("visualizer", "Spotify process-loopback started for PID {} but Windows "
-                                                      "has not signalled an audio packet after 3 seconds",
-                                        activeProcessId);
-                            loggedNoPackets = true;
+        std::vector<HANDLE> events;
+        events.reserve(streams.size());
+        for (const auto& stream : streams) events.push_back(stream.event);
+
+        auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        const auto captureStartedAt = std::chrono::steady_clock::now();
+        bool loggedNoPackets = false;
+        bool rebind = false;
+        HRESULT captureError = S_OK;
+        std::vector<float> mono;
+
+        while (!stop.stop_requested()) {
+            const DWORD wait = WaitForMultipleObjects(static_cast<DWORD>(events.size()), events.data(),
+                                                      FALSE, 100);
+            if (wait == WAIT_TIMEOUT) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!loggedNoPackets && now - captureStartedAt >= std::chrono::seconds(3)) {
+                    for (const auto& stream : streams) {
+                        if (stream.packetCount == 0) {
+                            ST_LOG_WARN("visualizer", "Spotify process-loopback tree PID {} has not delivered "
+                                                      "an audio packet after 3 seconds",
+                                        stream.processId);
+                        } else if (!stream.loggedFirstSignal) {
+                            ST_LOG_WARN("visualizer", "Spotify process-loopback tree PID {} has packets but only "
+                                                      "silent/near-silent samples (packets {}, silent {}, max peak {:.5f})",
+                                        stream.processId, stream.packetCount, stream.silentPacketCount, stream.maxPeak);
                         }
-                        if (now >= nextProcessCheck) {
-                            nextProcessCheck = now + std::chrono::seconds(2);
-                            const auto currentProcessIds = spotifyActiveRenderProcessIds();
-                            if (std::find(currentProcessIds.begin(), currentProcessIds.end(), activeProcessId) ==
-                                currentProcessIds.end()) {
-                                hr = HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED);
-                                break;
-                            }
-                        }
-                        continue;
                     }
-                    if (wait != WAIT_OBJECT_0) {
-                        hr = HRESULT_FROM_WIN32(GetLastError());
+                    loggedNoPackets = true;
+                }
+                if (now >= nextProcessCheck) {
+                    nextProcessCheck = now + std::chrono::seconds(2);
+                    if (spotifyActiveRenderProcessTreeRoots() != processRoots) {
+                        rebind = true;
                         break;
                     }
-
-                    UINT32 packetFrames = 0;
-                    hr = capture->GetNextPacketSize(&packetFrames);
-                    if (FAILED(hr)) break;
-                    while (packetFrames > 0 && !stop.stop_requested()) {
-                        BYTE* data = nullptr;
-                        UINT32 frames = 0;
-                        DWORD flags = 0;
-                        hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
-                        if (FAILED(hr)) break;
-                        float peak = 0.f;
-                        ++packetCount;
-                        if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
-                            ++silentPacketCount;
-                            visualizerSpectrum_.pushSilence(frames);
-                        } else if (decodeLoopbackMono(data, frames, format, mono)) {
-                            for (const float sample : mono) peak = std::max(peak, std::fabs(sample));
-                            maxObservedPeak = std::max(maxObservedPeak, peak);
-                            visualizerSpectrum_.push(mono.data(), mono.size(), 1);
-                        } else {
-                            hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
-                        }
-                        if (SUCCEEDED(hr) && frames > 0) {
-                            visualizerLastSampleMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_release);
-                            if (!loggedFirstPacket) {
-                                ST_LOG_INFO("visualizer", "Spotify process-loopback first packet: {} frames, flags 0x{:08X}, peak {:.4f}",
-                                            frames, flags, peak);
-                                loggedFirstPacket = true;
-                            }
-                            if (!loggedFirstSignal && peak > 0.001f) {
-                                ST_LOG_INFO("visualizer", "Spotify process-loopback received non-silent audio: peak {:.4f}", peak);
-                                loggedFirstSignal = true;
-                            }
-                            if (!loggedOnlySilence && !loggedFirstSignal &&
-                                std::chrono::steady_clock::now() - captureStartedAt >= std::chrono::seconds(3)) {
-                                ST_LOG_WARN("visualizer", "Spotify process-loopback is receiving packets for PID {}, "
-                                                          "but no sample has exceeded 0.001 in 3 seconds "
-                                                          "(packets {}, silent {}, max peak {:.5f})",
-                                            activeProcessId, packetCount, silentPacketCount, maxObservedPeak);
-                                loggedOnlySilence = true;
-                            }
-                        }
-                        const HRESULT releaseResult = capture->ReleaseBuffer(frames);
-                        if (FAILED(hr) || FAILED(releaseResult)) {
-                            if (SUCCEEDED(hr)) hr = releaseResult;
-                            break;
-                        }
-                        hr = capture->GetNextPacketSize(&packetFrames);
-                        if (FAILED(hr)) break;
-                    }
-                    if (FAILED(hr)) break;
                 }
-                client->Stop();
-                started = false;
+                continue;
             }
 
-            if (started) client->Stop();
-            if (event) CloseHandle(event);
-            // format points to captureFormat on this stack; no CoTaskMemFree is needed.
+            if (wait < WAIT_OBJECT_0 ||
+                wait >= WAIT_OBJECT_0 + static_cast<DWORD>(streams.size())) {
+                captureError = wait == WAIT_FAILED ? HRESULT_FROM_WIN32(GetLastError()) : E_UNEXPECTED;
+                break;
+            }
+
+            ProcessCapture& stream = streams[wait - WAIT_OBJECT_0];
+            UINT32 packetFrames = 0;
+            captureError = stream.capture->GetNextPacketSize(&packetFrames);
+            if (FAILED(captureError)) break;
+            while (packetFrames > 0 && !stop.stop_requested()) {
+                BYTE* data = nullptr;
+                UINT32 frames = 0;
+                DWORD flags = 0;
+                captureError = stream.capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+                if (FAILED(captureError)) break;
+
+                float peak = 0.f;
+                ++stream.packetCount;
+                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
+                    ++stream.silentPacketCount;
+                    visualizerSpectrum_.pushSilence(frames);
+                } else if (decodeLoopbackMono(data, frames, &stream.format, mono)) {
+                    for (const float sample : mono) peak = std::max(peak, std::fabs(sample));
+                    visualizerSpectrum_.push(mono.data(), mono.size(), 1);
+                    stream.maxPeak = std::max(stream.maxPeak, peak);
+                } else {
+                    captureError = AUDCLNT_E_UNSUPPORTED_FORMAT;
+                }
+
+                if (SUCCEEDED(captureError) && frames > 0) {
+                    visualizerLastSampleMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_release);
+                    if (!stream.loggedFirstPacket) {
+                        ST_LOG_INFO("visualizer", "Spotify process-loopback first packet: PID {}, {} frames, flags 0x{:08X}, peak {:.4f}",
+                                    stream.processId, frames, flags, peak);
+                        stream.loggedFirstPacket = true;
+                    }
+                    if (!stream.loggedFirstSignal && peak > 0.001f) {
+                        ST_LOG_INFO("visualizer", "Spotify process-loopback received non-silent audio from PID {}: peak {:.4f}",
+                                    stream.processId, peak);
+                        stream.loggedFirstSignal = true;
+                    }
+                    stream.maxPeak = std::max(stream.maxPeak, peak);
+                }
+
+                const HRESULT releaseResult = stream.capture->ReleaseBuffer(frames);
+                if (FAILED(captureError) || FAILED(releaseResult)) {
+                    if (SUCCEEDED(captureError)) captureError = releaseResult;
+                    break;
+                }
+                captureError = stream.capture->GetNextPacketSize(&packetFrames);
+                if (FAILED(captureError)) break;
+            }
+            if (FAILED(captureError)) break;
         }
 
-        if (!stop.stop_requested() && !loggedCaptureFailure) {
-            ST_LOG_WARN("visualizer", "Spotify process-loopback capture unavailable (HRESULT 0x{:08X}); "
-                                     "system audio will not be used as a fallback",
-                        static_cast<uint32_t>(hr));
-            loggedCaptureFailure = true;
+        for (auto& stream : streams) {
+            if (stream.started && stream.client) stream.client->Stop();
+            if (stream.event) CloseHandle(stream.event);
         }
-        if (!stop.stop_requested()) std::this_thread::sleep_for(std::chrono::milliseconds(350));
+
+        if (stop.stop_requested()) break;
+        if (FAILED(captureError)) {
+            ST_LOG_WARN("visualizer", "Spotify process-loopback stream failed (HRESULT 0x{:08X}); reopening active process trees",
+                        static_cast<uint32_t>(captureError));
+        } else if (rebind) {
+            ST_LOG_INFO("visualizer", "Spotify active render process trees changed; rebinding process-loopback capture");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
 
     if (uninitializeCom) CoUninitialize();
