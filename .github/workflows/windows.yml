@@ -32,7 +32,8 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: false
+  # Only the newest branch head needs the Windows build/test slot.
+  cancel-in-progress: true
 
 jobs:
   build:
