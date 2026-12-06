@@ -364,7 +364,6 @@ private:
         {
             buildEndlessPlaybackRows(c, rebuilder());
             buildSmartShuffleRows(c, rebuilder());
-            buildPreviewRows(c, rebuilder());
             buildVideoRows(c, rebuilder());
             buildAudioFocusRows(c, rebuilder());   // headphones / Bluetooth gone, calls (app/AudioFocusUi.cpp)
         }
