@@ -45,7 +45,7 @@ std::string normalized(std::string_view text) {
         LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, wide.data(), length,
         nullptr, 0, nullptr, nullptr, 0);
     if (mappedLength > 0) {
-        std::wstring mapped(static_cast<size_t>(mappedLength), L'\\0');
+        std::wstring mapped(static_cast<size_t>(mappedLength), wchar_t{});
         const int written = LCMapStringEx(
             LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, wide.data(), length,
             mapped.data(), mappedLength, nullptr, nullptr, 0);
@@ -54,8 +54,12 @@ std::string normalized(std::string_view text) {
 
     std::wstring compact;
     compact.reserve(wide.size());
-    for (const wchar_t ch : wide)
-        if (std::iswalnum(ch)) compact.push_back(ch);
+    for (const wchar_t ch : wide) {
+        // Preserve non-ASCII code points. The C runtime's default locale may not classify
+        // accented letters as alphanumeric, but dropping them makes different songs collide.
+        if (ch >= 0x80 || (ch <= 0x7f && std::isalnum(static_cast<unsigned char>(ch))))
+            compact.push_back(ch);
+    }
     return toUtf8(compact);
 }
 
