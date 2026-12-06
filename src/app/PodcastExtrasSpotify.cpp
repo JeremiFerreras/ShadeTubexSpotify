@@ -6,6 +6,7 @@
 namespace st::app {
 
 void openEpisodeShow(const catalog::Track&) {}
+void paintEpisodeNotes(gfx::Canvas&, const gfx::Rect&, const catalog::Track&) {}
 
 namespace podcast {
 

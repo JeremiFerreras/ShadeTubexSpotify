@@ -186,7 +186,7 @@ add_executable(ShadeTube WIN32
     ServiceImport.cpp ServiceImport.h
     $<$<NOT:$<BOOL:${WIN32}>>:CatalogMatch.cpp> CatalogMatch.h
     Radio.cpp Radio.h
-    $<$<NOT:$<BOOL:${WIN32}>>:RadioPage.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:RadioPage.cpp> $<$<BOOL:${WIN32}>:StationsSpotify.cpp>
     $<$<NOT:$<BOOL:${WIN32}>>:Recognition.cpp> Recognition.h # Şarkıyı tanı: the song -> a catalog track, recognized.json (standalone)
     $<$<NOT:$<BOOL:${WIN32}>>:RecognizeUi.cpp> Recognize.h # Şarkıyı tanı: the dialog and its entry points
     RemoteApi.cpp RemoteApi.h
@@ -201,10 +201,10 @@ add_executable(ShadeTube WIN32
     ProxySettings.cpp ProxySettings.h
     Podcasts.cpp Podcasts.h
     PodcastChapters.cpp PodcastChapters.h
-    $<$<NOT:$<BOOL:${WIN32}>>:PodcastChapterList.cpp> PodcastChapterList.h
+    PodcastChapterList.cpp PodcastChapterList.h
     $<$<NOT:$<BOOL:${WIN32}>>:PodcastExtras.cpp> $<$<BOOL:${WIN32}>:PodcastExtrasSpotify.cpp> PodcastExtras.h
     $<$<NOT:$<BOOL:${WIN32}>>:InternetRadio.cpp> $<$<BOOL:${WIN32}>:InternetRadioSpotify.cpp> InternetRadio.h
-    $<$<NOT:$<BOOL:${WIN32}>>:Casting.cpp> Casting.h # cast to device: the picker, the player's remote output, the media it serves
+    $<$<NOT:$<BOOL:${WIN32}>>:Casting.cpp> $<$<BOOL:${WIN32}>:CastingSpotify.cpp> Casting.h # cast to device: the picker, the player's remote output, the media it serves
     $<$<NOT:$<BOOL:${WIN32}>>:CastDiscovery.cpp> CastDiscovery.h # SSDP + mDNS discovery (standalone)
     $<$<NOT:$<BOOL:${WIN32}>>:CastMedia.cpp> CastMedia.h # the LAN media server devices fetch from (standalone)
     $<$<NOT:$<BOOL:${WIN32}>>:CastNet.cpp> CastNet.h # Winsock / HTTP client / Schannel TLS (standalone)
@@ -267,11 +267,11 @@ add_executable(ShadeTube WIN32
     ArtistEventsUi.cpp ArtistEventsUi.h
     SongInfo.cpp SongInfo.h
     SongInfoUi.cpp SongInfoUi.h
-    $<$<NOT:$<BOOL:${WIN32}>>:VideoMode.cpp> VideoMode.h
+    $<$<NOT:$<BOOL:${WIN32}>>:VideoMode.cpp> $<$<BOOL:${WIN32}>:VideoModeSpotify.cpp> VideoMode.h
     $<$<NOT:$<BOOL:${WIN32}>>:VideoView.cpp> VideoView.h
     $<$<NOT:$<BOOL:${WIN32}>>:VideoWindow.cpp> VideoWindow.h
     $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideo.cpp> OfficialVideo.h $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideoCache.cpp> OfficialVideoCache.h
-    $<$<NOT:$<BOOL:${WIN32}>>:Visualizer.cpp> Visualizer.h
+    $<$<NOT:$<BOOL:${WIN32}>>:Visualizer.cpp> $<$<BOOL:${WIN32}>:VisualizerSpotify.cpp> Visualizer.h
     ${ST_APP_MANIFEST}
     ${CMAKE_CURRENT_BINARY_DIR}/resources.rc
 )
