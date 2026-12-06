@@ -188,6 +188,8 @@ void testRemoteOutputContract() {
     output->shuffleEnabled = true;
     output->repeatMode = 2;
     player.setRemoteOutput(output, false);
+    player.pause(); // Empty ShadeTube state must not pause an unrelated remote session.
+    CHECK(output->pauseCalls == 0);
     output->reportPlaybackModes(true, 2);
     drainUi();
     CHECK(st::Settings::get().shuffle);

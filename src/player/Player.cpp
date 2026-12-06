@@ -689,7 +689,8 @@ void Player::play() {
 }
 
 void Player::pause() {
-    if (filtered(Command::Pause)) return;
+    // A pause command without a ShadeTube queue item must not affect a separate Spotify session.
+    if (!current() || filtered(Command::Pause)) return;
     // Queue the pause as intent while the MBID lookup is in flight; an early transport command has no request to target.
     if (remote_ && !remote_->requiresStream() && status_ == Status::Resolving) {
         spotifyResolvePaused_ = true;
