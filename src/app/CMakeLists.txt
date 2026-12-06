@@ -100,8 +100,8 @@ add_executable(ShadeTube WIN32
     AboutSettings.cpp
     Accounts.cpp Accounts.h
     App.cpp App.h
-    AudioSettings.cpp
-    AutoEq.cpp AutoEq.h
+    $<$<NOT:$<BOOL:${WIN32}>>:AudioSettings.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:AutoEq.cpp> AutoEq.h
     AppContext.cpp AppContext.h
     CatalogJson.cpp CatalogJson.h
     Blacklist.cpp Blacklist.h
@@ -135,7 +135,7 @@ add_executable(ShadeTube WIN32
     Genres.cpp Genres.h                 # genres: keys, tag values, counts, the artist-genre store (standalone)
     GenreLookup.cpp GenreLookup.h
     HeaderCollapse.cpp HeaderCollapse.h
-    HeadphoneEqSettings.cpp HeadphoneEqSettings.h
+    $<$<NOT:$<BOOL:${WIN32}>>:HeadphoneEqSettings.cpp> HeadphoneEqSettings.h
     HistoryImport.cpp HistoryImport.h
     HomePage.cpp
     HomeWidgets.cpp HomeWidgets.h

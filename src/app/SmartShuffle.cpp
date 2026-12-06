@@ -7,8 +7,12 @@
 #include "app/Snooze.h"
 #include "app/ContentFilter.h"
 #include "app/Components.h"
+#ifndef _WIN32
 #include "app/InternetRadio.h"
+#endif
+#ifndef _WIN32
 #include "app/LocalLibrary.h"
+#endif
 #include "app/SettingsWidgets.h"
 #include "app/SmartMix.h"
 #include "app/Source.h"
@@ -23,7 +27,6 @@
 #include "player/Player.h"
 #include "spotify/Session.h"
 #include "spotify/SpotifyApi.h"
-#include "ytmusic/YtMusic.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -57,7 +60,6 @@ struct Pool {
 
 struct Seeds {
     std::vector<std::string> spotify;       // spotify:track: URIs (song radios)
-    std::vector<std::string> ytm;           // "yt:<video>" songs (YouTube Music song radios; no account needed)
     std::vector<std::string> artists;       // MusicBrainz artist ids (similar artists)
     std::vector<std::string> artistNames;   // folded first artists (local library)
 };
@@ -116,7 +118,13 @@ std::string contextKey(const std::string& uri) {
     return {};
 }
 
-bool notASong(const Track& t) { return radio::isStationId(t.id) || catalog::isPodcastId(t.id); }
+bool notASong(const Track& t) {
+#ifndef _WIN32
+    return radio::isStationId(t.id) || catalog::isPodcastId(t.id);
+#else
+    return catalog::isPodcastId(t.id);
+#endif
+}
 
 // The key smart shuffle plans the queue under: its collection, else "queue:<context>" (an album, search results...).
 std::string planningKey(const player::Player& p) {
@@ -126,13 +134,12 @@ std::string planningKey(const player::Player& p) {
 
 Seeds seedsOf(const std::vector<Track>& collection, uint64_t seed) {
     Seeds s;
-    std::vector<const Track*> spotify, ytmSongs;
+    std::vector<const Track*> spotify;
     std::unordered_map<std::string, int> artistCount;
     std::unordered_set<std::string> names;
     for (const auto& t : collection) {
         if (t.recommended || notASong(t)) continue;
         if (t.id.rfind("spotify:track:", 0) == 0) spotify.push_back(&t);
-        if (ytm::isTrackId(t.id)) ytmSongs.push_back(&t);
         if (t.artists.empty()) continue;
         if (isMbid(t.artists[0].id)) ++artistCount[t.artists[0].id];
         if (const std::string n = smartmix::foldName(t.artists[0].name); !n.empty() && names.size() < 40) names.insert(n);
@@ -141,11 +148,6 @@ Seeds seedsOf(const std::vector<Track>& collection, uint64_t seed) {
         const size_t n = std::min(kSpotifySeeds, spotify.size());
         const size_t start = static_cast<size_t>(seed % spotify.size());
         for (size_t k = 0; k < n; ++k) s.spotify.push_back(spotify[(start + k * spotify.size() / n) % spotify.size()]->id);
-    }
-    if (!ytmSongs.empty()) {   // the same spread over its YouTube Music songs
-        const size_t n = std::min(kSpotifySeeds, ytmSongs.size());
-        const size_t start = static_cast<size_t>(seed % ytmSongs.size());
-        for (size_t k = 0; k < n; ++k) s.ytm.push_back(ytmSongs[(start + k * ytmSongs.size() / n) % ytmSongs.size()]->id);
     }
     std::vector<std::pair<std::string, int>> ranked(artistCount.begin(), artistCount.end());
     std::sort(ranked.begin(), ranked.end(),
@@ -176,15 +178,6 @@ Fetched fetchPool(spotify::Api* api, const Seeds& seeds, const Lifetime::Ref& gu
             }
         }
     }
-    for (const auto& seed : seeds.ytm) {
-        if (guard.expired()) return f;
-        try {
-            auto radio = ytm::radio(seed, kRadioTracks);
-            for (size_t i = 1; i < radio.size(); ++i) f.tracks.push_back(std::move(radio[i]));   // [0] is the seed
-        } catch (const std::exception& e) {
-            ST_LOG_WARN("smartshuffle", "YouTube Music radio of {} failed: {}", seed, e.what());
-        }
-    }
     if (f.tracks.size() < kMinPool) {
         for (const auto& artist : seeds.artists) {
             if (guard.expired()) return f;
@@ -202,6 +195,7 @@ Fetched fetchPool(spotify::Api* api, const Seeds& seeds, const Lifetime::Ref& gu
     return f;
 }
 
+#ifndef _WIN32
 // UI thread: songs of the local library by the collection's artists.
 std::vector<Track> localByArtists(const std::vector<std::string>& foldedNames) {
     std::vector<Track> out;
@@ -213,6 +207,7 @@ std::vector<Track> localByArtists(const std::vector<std::string>& foldedNames) {
     }
     return out;
 }
+#endif
 
 void prunePools() {
     while (g_pools.size() > kMaxPools) {
@@ -268,7 +263,7 @@ void applyToQueue(uint64_t gen, std::vector<Track> recs) {
 void scheduleSync();
 
 // The playlist Spotify's smart shuffle answers for `key` ("liked" -> the Liked Songs mirror), "" when there is none:
-// logged out, or not a Spotify list (local lists, YouTube Music, albums, a queue of its own...).
+// logged out, or not a Spotify list (local lists, albums, a queue of its own...).
 std::string lensUri(const std::string& key) {
     if (!source::loggedIn()) return {};
     if (key == "liked") return spotify::Api::kLikedSongsMirror;
@@ -546,7 +541,9 @@ void recommend(const std::string& key, const std::vector<Track>& collection, Lif
                   tracks = std::move(r->tracks);
                   if (r->rateLimited) g_backoffUntil = steadyMs() + kBackoffMs;
               }
+#ifndef _WIN32
               for (auto& t : localByArtists(names)) tracks.push_back(std::move(t));
+#endif
               ST_LOG_INFO("smartshuffle", "{} recommendation candidate(s) for {}", tracks.size(), key);
               pool.tracks = std::move(tracks);
               pool.fetchedAt = steadyMs();
