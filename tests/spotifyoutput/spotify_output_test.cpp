@@ -263,16 +263,39 @@ void testRemoteOutputContract() {
     CHECK(std::abs(st::Settings::get().volume - 0.37f) < 0.001f);
 
     // Spotify changing to an item in the upcoming context is mirrored without reopening the same URI.
-    const Track upcomingProbe = spotifyTrack("spotify:track:6666666666666666666666", "Upcoming from Spotify");
+    Track upcomingProbe = spotifyTrack("spotify:track:6666666666666666666666", "Upcoming from Spotify");
+    upcomingProbe.album.id = "release-group-test";
+    upcomingProbe.album.name = "Original Catalog Album";
+    upcomingProbe.explicitContent = true;
+    upcomingProbe.trackNumber = 7;
+    upcomingProbe.addedAt = 123456;
+    upcomingProbe.listenCount = 42;
+    upcomingProbe.isrcs = {"USABC2600001"};
     player.enqueue({upcomingProbe});
     drainUi();
     Track upcomingMetadata = upcomingProbe;
     upcomingMetadata.id = "spotify:external:upcoming";
     upcomingMetadata.spotifyUri.clear();
+    upcomingMetadata.artists = {{ "", "Test Artist" }}; // GSMTC has no catalog artist ID
+    upcomingMetadata.album = {};                         // not every session publishes album data
+    upcomingMetadata.explicitContent = false;
+    upcomingMetadata.trackNumber = 0;
+    upcomingMetadata.durationMs = 0;
+    upcomingMetadata.addedAt = 0;
+    upcomingMetadata.listenCount = 0;
+    upcomingMetadata.isrcs.clear();
     const size_t beforeUpcomingMirror = output->opened.size();
     output->reportTrackChanged(upcomingMetadata);
     drainUi();
     CHECK(player.current() && player.current()->id == upcomingProbe.id);
+    CHECK(player.current() && player.current()->artists.front().id == upcomingProbe.artists.front().id);
+    CHECK(player.current() && player.current()->album.id == upcomingProbe.album.id);
+    CHECK(player.current() && player.current()->album.name == upcomingProbe.album.name);
+    CHECK(player.current() && player.current()->explicitContent);
+    CHECK(player.current() && player.current()->trackNumber == 7);
+    CHECK(player.current() && player.current()->addedAt == 123456);
+    CHECK(player.current() && player.current()->listenCount == 42);
+    CHECK(player.current() && player.current()->isrcs == upcomingProbe.isrcs);
     CHECK(output->opened.size() == beforeUpcomingMirror);
 
     // ShadeTube stores volume while no track is active; the real backend applies it only after
@@ -345,6 +368,17 @@ void testRemoteOutputContract() {
     drainUi();
     CHECK(player.current() && player.current()->id == repeatedHistory.id);
     CHECK(output->opened.size() == beforeRepeatedHistory);
+
+    // GSMTC-only recommendations must never become fake playable tracks in the saved session.
+    st::player::QueueState savedQueue;
+    savedQueue.items = {historyOne, repeatedHistory};
+    savedQueue.order = {0, 1};
+    savedQueue.pos = 1;
+    CHECK(savedQueue.items[1].playable == false);
+    const auto savedJson = st::player::QueueSet::stateToJson(savedQueue);
+    const auto restoredQueue = st::player::QueueSet::stateFromJson(savedJson);
+    CHECK(restoredQueue.items.size() == 1);
+    CHECK(restoredQueue.items.front().id == historyOne.id);
 
     // Repeat All belongs to ShadeTube's active context; don't skip into an unrelated Spotify queue.
     player.playContext({historyOne}, 0, {"repeat-all", L"Repeat All"});
