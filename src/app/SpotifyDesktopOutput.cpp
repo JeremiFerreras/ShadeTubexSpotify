@@ -318,83 +318,51 @@ private:
     ComPtr<IAudioClient> audioClient_;
 };
 
-DWORD spotifyProcessTreeRootId() {
-    struct ProcessInfo {
-        DWORD parent = 0;
-    };
-    std::unordered_map<DWORD, ProcessInfo> processes;
-    std::unordered_set<DWORD> spotifyPids;
+std::vector<DWORD> spotifyActiveRenderProcessIds() {
+    // Process-loopback must target a process that actually owns an active render session.
+    // Do not guess a Spotify root process: Spotify can have independent process trees, and
+    // INCLUDE_TARGET_PROCESS_TREE only includes the chosen PID and its descendants.
+    const auto spotifyPids = spotifyProcessIds();
+    if (spotifyPids.empty()) return {};
 
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return 0;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    if (Process32FirstW(snapshot, &entry)) {
-        do {
-            processes.emplace(entry.th32ProcessID, ProcessInfo{entry.th32ParentProcessID});
-            if (_wcsicmp(entry.szExeFile, L"Spotify.exe") == 0)
-                spotifyPids.insert(entry.th32ProcessID);
-        } while (Process32NextW(snapshot, &entry));
-    }
-    CloseHandle(snapshot);
-    if (spotifyPids.empty()) return 0;
-
-    auto rootFor = [&](DWORD processId) {
-        std::unordered_set<DWORD> visited;
-        while (processId && visited.insert(processId).second) {
-            const auto it = processes.find(processId);
-            if (it == processes.end() || !spotifyPids.contains(it->second.parent)) break;
-            processId = it->second.parent;
-        }
-        return processId;
-    };
-
-    // Prefer the Spotify process which owns a currently active render session, then walk up to
-    // its top-level Spotify.exe so INCLUDE_TARGET_PROCESS_TREE also catches Spotify's renderer children.
+    std::vector<DWORD> activeIds;
     ComPtr<IMMDeviceEnumerator> devices;
-    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                   IID_PPV_ARGS(&devices))) && devices) {
-        ComPtr<IMMDeviceCollection> endpoints;
-        if (SUCCEEDED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) && endpoints) {
-            UINT endpointCount = 0;
-            if (SUCCEEDED(endpoints->GetCount(&endpointCount))) {
-                for (UINT i = 0; i < endpointCount; ++i) {
-                    ComPtr<IMMDevice> endpoint;
-                    if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) continue;
-                    ComPtr<IAudioSessionManager2> manager;
-                    if (FAILED(endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                                                  reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
-                        continue;
-                    ComPtr<IAudioSessionEnumerator> sessions;
-                    if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
-                    int sessionCount = 0;
-                    if (FAILED(sessions->GetCount(&sessionCount))) continue;
-                    for (int j = 0; j < sessionCount; ++j) {
-                        ComPtr<IAudioSessionControl> control;
-                        if (FAILED(sessions->GetSession(j, &control)) || !control) continue;
-                        AudioSessionState state{};
-                        if (FAILED(control->GetState(&state)) || state != AudioSessionStateActive) continue;
-                        ComPtr<IAudioSessionControl2> control2;
-                        if (FAILED(control.As(&control2)) || !control2) continue;
-                        DWORD pid = 0;
-                        if (SUCCEEDED(control2->GetProcessId(&pid)) && spotifyPids.contains(pid))
-                            return rootFor(pid);
-                    }
-                }
-            }
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(&devices))) || !devices)
+        return activeIds;
+
+    ComPtr<IMMDeviceCollection> endpoints;
+    if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) || !endpoints)
+        return activeIds;
+
+    UINT endpointCount = 0;
+    if (FAILED(endpoints->GetCount(&endpointCount))) return activeIds;
+    for (UINT i = 0; i < endpointCount; ++i) {
+        ComPtr<IMMDevice> endpoint;
+        if (FAILED(endpoints->Item(i, &endpoint)) || !endpoint) continue;
+        ComPtr<IAudioSessionManager2> manager;
+        if (FAILED(endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                                      reinterpret_cast<void**>(manager.GetAddressOf()))) || !manager)
+            continue;
+        ComPtr<IAudioSessionEnumerator> sessions;
+        if (FAILED(manager->GetSessionEnumerator(&sessions)) || !sessions) continue;
+        int sessionCount = 0;
+        if (FAILED(sessions->GetCount(&sessionCount))) continue;
+        for (int j = 0; j < sessionCount; ++j) {
+            ComPtr<IAudioSessionControl> control;
+            if (FAILED(sessions->GetSession(j, &control)) || !control) continue;
+            AudioSessionState state{};
+            if (FAILED(control->GetState(&state)) || state != AudioSessionStateActive) continue;
+            ComPtr<IAudioSessionControl2> control2;
+            if (FAILED(control.As(&control2)) || !control2) continue;
+            DWORD pid = 0;
+            if (FAILED(control2->GetProcessId(&pid)) || !spotifyPids.contains(pid)) continue;
+            if (std::find(activeIds.begin(), activeIds.end(), pid) == activeIds.end())
+                activeIds.push_back(pid);
         }
     }
-
-    // A newly started Spotify process may not have exposed its audio session yet. Choose its root
-    // process and let the process-loopback stream begin with silence until Spotify renders audio.
-    for (const DWORD pid : spotifyPids) {
-        const auto it = processes.find(pid);
-        if (it != processes.end() && !spotifyPids.contains(it->second.parent))
-            return pid;
-    }
-    return rootFor(*spotifyPids.begin());
+    return activeIds;
 }
-
 HRESULT activateSpotifyProcessLoopback(DWORD processId, ComPtr<IAudioClient>& client) {
     if (processId == 0) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 
@@ -815,14 +783,20 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
     bool loggedCaptureFailure = false;
     DWORD activeProcessId = 0;
     while (!stop.stop_requested()) {
-        const DWORD processId = spotifyProcessTreeRootId();
-        if (processId == 0) {
+        const std::vector<DWORD> activeProcessIds = spotifyActiveRenderProcessIds();
+        if (activeProcessIds.empty()) {
             if (!loggedCaptureFailure) {
-                ST_LOG_WARN("visualizer", "Spotify process not found for process-loopback capture");
+                ST_LOG_WARN("visualizer", "Spotify has no active Windows render-session PID yet; "
+                                          "waiting before starting process-loopback capture");
                 loggedCaptureFailure = true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(350));
             continue;
+        }
+        const DWORD processId = activeProcessIds.front();
+        if (loggedCaptureFailure) {
+            ST_LOG_INFO("visualizer", "Spotify render session found: PID {} ({} active Spotify render-session process(es))",
+                        processId, activeProcessIds.size());
         }
 
         ComPtr<IAudioClient> client;
@@ -866,24 +840,39 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
 
             if (SUCCEEDED(hr) && started) {
                 visualizerSpectrum_.setSampleRate(format->nSamplesPerSec);
-                ST_LOG_INFO("visualizer", "Spotify process-loopback active: PID {} (process tree), {} Hz, {} channels",
-                            processId, format->nSamplesPerSec, format->nChannels);
+                ST_LOG_INFO("visualizer", "Spotify process-loopback active: render-session PID {} plus child processes, "
+                                          "{} Hz, {} channels; {} active Spotify render PID(s) detected",
+                            processId, format->nSamplesPerSec, format->nChannels, activeProcessIds.size());
                 loggedCaptureFailure = false;
                 activeProcessId = processId;
                 std::vector<float> mono;
                 bool loggedFirstPacket = false;
                 bool loggedFirstSignal = false;
-                auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                uint64_t packetCount = 0;
+                uint64_t silentPacketCount = 0;
+                float maxObservedPeak = 0.f;
+                const auto captureStartedAt = std::chrono::steady_clock::now();
+                auto nextProcessCheck = captureStartedAt + std::chrono::seconds(2);
+                bool loggedNoPackets = false;
+                bool loggedOnlySilence = false;
                 while (!stop.stop_requested()) {
                     const DWORD wait = WaitForSingleObject(event, 100);
                     if (wait == WAIT_TIMEOUT) {
-                        // Spotify can be relaunched while ShadeTube stays open. Check periodically
-                        // and rebind to its new process tree without enumerating sessions every 100 ms.
+                        // Spotify can be relaunched while ShadeTube stays open. Re-check the
+                        // exact process that owns an active render session, not an arbitrary root.
                         const auto now = std::chrono::steady_clock::now();
+                        if (!loggedNoPackets && !loggedFirstPacket &&
+                            now - captureStartedAt >= std::chrono::seconds(3)) {
+                            ST_LOG_WARN("visualizer", "Spotify process-loopback started for PID {} but Windows "
+                                                      "has not signalled an audio packet after 3 seconds",
+                                        activeProcessId);
+                            loggedNoPackets = true;
+                        }
                         if (now >= nextProcessCheck) {
                             nextProcessCheck = now + std::chrono::seconds(2);
-                            const DWORD currentProcessId = spotifyProcessTreeRootId();
-                            if (currentProcessId != 0 && currentProcessId != activeProcessId) {
+                            const auto currentProcessIds = spotifyActiveRenderProcessIds();
+                            if (std::find(currentProcessIds.begin(), currentProcessIds.end(), activeProcessId) ==
+                                currentProcessIds.end()) {
                                 hr = HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED);
                                 break;
                             }
@@ -905,10 +894,13 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                         hr = capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
                         if (FAILED(hr)) break;
                         float peak = 0.f;
+                        ++packetCount;
                         if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0) {
+                            ++silentPacketCount;
                             visualizerSpectrum_.pushSilence(frames);
                         } else if (decodeLoopbackMono(data, frames, format, mono)) {
                             for (const float sample : mono) peak = std::max(peak, std::fabs(sample));
+                            maxObservedPeak = std::max(maxObservedPeak, peak);
                             visualizerSpectrum_.push(mono.data(), mono.size(), 1);
                         } else {
                             hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
@@ -924,6 +916,14 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                             if (!loggedFirstSignal && peak > 0.001f) {
                                 ST_LOG_INFO("visualizer", "Spotify process-loopback received non-silent audio: peak {:.4f}", peak);
                                 loggedFirstSignal = true;
+                            }
+                            if (!loggedOnlySilence && !loggedFirstSignal &&
+                                std::chrono::steady_clock::now() - captureStartedAt >= std::chrono::seconds(3)) {
+                                ST_LOG_WARN("visualizer", "Spotify process-loopback is receiving packets for PID {}, "
+                                                          "but no sample has exceeded 0.001 in 3 seconds "
+                                                          "(packets {}, silent {}, max peak {:.5f})",
+                                            activeProcessId, packetCount, silentPacketCount, maxObservedPeak);
+                                loggedOnlySilence = true;
                             }
                         }
                         const HRESULT releaseResult = capture->ReleaseBuffer(frames);
