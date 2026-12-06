@@ -646,6 +646,7 @@ void SpotifyDesktopOutput::setLoopbackCaptureActive(bool enabled) {
     if (enabled) {
         visualizerLastSampleMs_.store(0, std::memory_order_release);
         if (visualizerCaptureWorker_.joinable()) visualizerCaptureWorker_.join();
+        visualizerSpectrum_.pushSilence(audio::Spectrum::kHistory);
         visualizerCaptureWorker_ = std::jthread([this](std::stop_token stop) { captureVisualizerAudio(stop); });
     } else if (visualizerCaptureWorker_.joinable()) {
         visualizerCaptureWorker_.request_stop();
