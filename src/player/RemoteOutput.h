@@ -55,6 +55,13 @@ public:
     virtual uint64_t currentTag() const = 0;
     virtual int64_t positionMs() const = 0;
     virtual int64_t durationMs() const = 0;    // 0 = unknown
+    // Optional tap of the audio rendered by this output, oldest sample first. Outputs without a tap return false.
+    virtual bool waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info = nullptr) const {
+        (void)samples;
+        (void)count;
+        (void)info;
+        return false;
+    }
     virtual audio::AudioEngine::Clock clock() const = 0;
     // The device plays WebM / Opus (YouTube's high quality stream) as it is. False: the player asks for AAC, which every
     // device takes without a transcode.
