@@ -191,7 +191,11 @@ DropTarget* targetAt(gfx::Point p) {
 
 void updateDrag(gfx::Point p) {
     g_drag.pos = p;
+#ifndef _WIN32
     DropTarget* t = playlistFile(g_drag.payload) ? nullptr : targetAt(p);
+#else
+    DropTarget* t = targetAt(p);
+#endif
     if (g_drag.target && g_drag.target != t) g_drag.target->dragLeave();
     g_drag.target = t;
     g_drag.accepted = t && t->dragOver(g_drag.payload, p);
@@ -469,11 +473,12 @@ void scheduleDemo() {
     });
 }
 
-// Dev check of the player without a mouse (docs/DEVELOPMENT.md 5.4): SHADETUBE_PLAY_FILES="path|path" plays those
-// files / folders at startup as if dropped on the window; SHADETUBE_PLAYER_DEMO="<step>;<step>..." then runs each step
+// Dev check of the player without a mouse (docs/DEVELOPMENT.md 5.4): on non-Windows builds, SHADETUBE_PLAY_FILES="path|path"
+// plays those files / folders at startup as if dropped on the window; SHADETUBE_PLAYER_DEMO="<step>;<step>..." then runs each step
 // <ms> after startup: play@ms, pause@ms, next@ms, prev@ms, like@ms (toggles the current song's like), seekfocus@ms (the
 // seek wave gets the keyboard focus), seek@ms=<seconds>, hover@ms=<x>,<y> (a simulated pointer at window DIPs).
 void schedulePlayDemo() {
+#ifndef _WIN32
     wchar_t files[4096] = {};
     if (GetEnvironmentVariableW(L"SHADETUBE_PLAY_FILES", files, 4096)) {
         std::vector<std::wstring> list;
@@ -486,6 +491,7 @@ void schedulePlayDemo() {
         ST_LOG_INFO("dragdrop", "play demo: {} paths", list.size());
         if (!list.empty()) playDropped(std::move(list), -1);
     }
+#endif
     wchar_t spec[1024] = {};
     if (!GetEnvironmentVariableW(L"SHADETUBE_PLAYER_DEMO", spec, 1024)) return;
     struct Step {
