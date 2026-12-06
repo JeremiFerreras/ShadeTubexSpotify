@@ -383,6 +383,17 @@ private:
 
         c = card("playback", "play", tr(L"Oynatma"), tr(L"Ses kalitesi, sonsuz çalma, yedek kaynak"));
         {
+#ifdef _WIN32
+            auto* spotx = c->add<SettingRow>(
+                tr(L"SpotX — Spotify reklam engelleme"),
+                tr(L"İsteğe bağlı yama: Spotify Desktop'taki banner, video ve sesli reklamları engeller. Yalnızca resmi "
+                   L"masaüstü kurulumuyla uyumludur; Microsoft Store sürümü desteklenmez. ShadeTube hiçbir dosyayı "
+                   L"otomatik değiştirmez."));
+            auto* spotxGuide = spotx->control<Button>(170.f, ButtonKind::Secondary, tr(L"Resmî kurulum rehberi"), "external-link");
+            spotxGuide->onClick = [] {
+                sysopen::url("https://github.com/SpotX-Official/SpotX#installation--update");
+            };
+#endif
             auto* row = c->add<SettingRow>(tr(L"Ses kalitesi"), tr(L"Yüksek: en yüksek bit hızı (Opus 160 / AAC 128). "
                                                                    L"Veri tasarrufu: en fazla 128 kbps AAC."));
             auto* seg = row->control<Segmented>(220.f, std::vector<std::wstring>{tr(L"Yüksek"), tr(L"Veri tasarrufu")},
