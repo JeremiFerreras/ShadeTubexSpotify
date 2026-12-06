@@ -1598,21 +1598,14 @@ void App::syncThumbBar() {
 }
 
 double App::syncAccentIcons() {
-    constexpr double kMinInterval = 400;
-    const auto requested = gfx::Theme::get().requestedAccent();
-    const auto byte = [](float v) { return static_cast<uint32_t>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
-    const uint32_t rgb = requested ? (byte(requested->r) << 16) | (byte(requested->g) << 8) | byte(requested->b)
-                                   : winshell::kLogoAccent;
+    // Album-art accents are a UI choice; app, taskbar and tray identities keep the brand color.
+    constexpr uint32_t rgb = winshell::kLogoAccent;
     if (rgb == iconRgb_) return 1e300;
-    const double now = ui::frame::realNow();
-    if (now < iconsAt_ + kMinInterval) return iconsAt_ + kMinInterval;
-    iconsAt_ = now;
     iconRgb_ = rgb;
 #ifdef _WIN32
     if (windowIcon_) windowIcon_->apply(rgb);
 #endif
     if (tray_) tray_->setAccent(rgb);
-    ST_LOG_DEBUG("app", "icons in accent #{:06X}", rgb);
     return 1e300;
 }
 
