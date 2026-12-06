@@ -68,7 +68,9 @@ The second verification is not a duplicate of desktop playback authentication. I
 - Spotify-backed tracks must not invoke YoutubeExplode, MatchService, YouTube stream resolution or the YouTube audio cache.
 - The player must not prefetch or resolve a YouTube stream when Spotify Desktop is the active output.
 - Spotify's independent queue is not treated as ShadeTube's queue. ShadeTube advances its queue when the current Spotify track finishes.
-- Audio processing that only works inside ShadeTube's WASAPI engine (EQ, crossfade, AutoMix and the engine spectrum tap) must not be represented as active for Spotify's external process. A separate process-loopback visualizer can be evaluated later.
+- Audio processing that only works inside ShadeTube's WASAPI engine (EQ, crossfade, AutoMix) must not be represented as active for Spotify's external process.
+- The four existing visualizer modes consume a process-loopback tap of the Spotify process tree on supported Windows builds; they do not capture unrelated system audio.
+- SpotX is an optional, user-operated patch for the official Spotify Desktop installation. ShadeTube only links to the official instructions and never downloads or executes the patcher.
 
 ## Work order
 
@@ -134,7 +136,7 @@ The installer checks for an existing desktop executable, otherwise downloads Spo
 
 The installer lifecycle is now connected for identity-enabled builds: setup copies the MSIX, public developer certificate, logos and helper, then registers the package after copying; uninstall unregisters it and cleans only the helper-managed per-user trust entries. CI builds this identity-enabled configuration, attempts real package registration on its Windows runner, checks that ShadeTube receives package identity and can enumerate GSMTC sessions, runs install-engine and silent-setup sandbox tests, and uploads the two executables after success. This still does not prove Spotify playback/session control with an actual signed-in Spotify Desktop client. The generated identity is developer-signed and is not suitable for a public release.
 
-The user's requested Spicetify adblock reference remains deferred and has not been integrated. Spotify Desktop may still play ads according to the user's Spotify account and plan. Cast-to-device connections are rejected while this Windows Spotify-only output is active, preventing a cast output from replacing Spotify and re-enabling YouTube stream resolution. ShadeTube's internal WASAPI DSP (EQ, crossfade, AutoMix and its spectrum tap) does not process Spotify Desktop's separate audio stream.
+The earlier Spicetify adblock reference remains deferred and has not been integrated. The optional SpotX hand-off described in [SPOTX-INTEGRATION.md](SPOTX-INTEGRATION.md) is the supported Windows route to patch the official Spotify client; it remains a separate, manual user action. Without applying such a patch, Spotify Desktop may still play ads according to the user's account and plan. Cast-to-device connections are rejected while this Windows Spotify-only output is active, preventing a cast output from replacing Spotify and re-enabling YouTube stream resolution. ShadeTube's internal WASAPI DSP (EQ, crossfade, AutoMix and its spectrum tap) does not process Spotify Desktop's separate audio stream.
 
 ## First implementation acceptance checks
 
@@ -151,3 +153,10 @@ The user's requested Spicetify adblock reference remains deferred and has not be
 The Windows installer downloads the direct executable exposed by Spotify's official Windows download page: https://download.scdn.co/SpotifySetup.exe. The file is checked with Windows Authenticode trust verification and its signing certificate must identify "Spotify AB" before it is launched. The installed Spotify.exe is checked against the same publisher before setup continues. No undocumented silent arguments are passed; Spotify's own installer may display its own UI. An existing Spotify Desktop installation is not replaced or removed. ShadeTube uninstall never uninstalls Spotify.
 
 The downloader creates its staging directory before writing the installer and follows only HTTPS redirects to public hosts; the final binary still has to pass the Spotify AB signature check. The setup's /S mode remains genuinely silent: when Spotify is absent, it fails with an explicit message instead of unexpectedly opening Spotify's interactive installer. Developer setup tests set SHADETUBE_SETUP_SANDBOX; this explicitly suppresses all external Spotify installation side effects in the isolated test sandbox.
+
+
+## Follow-up integration: SpotX and Spotify visualizer
+
+The Windows Playback settings card now links to the official SpotX installation/update guide. ShadeTube does not vendor the patcher, execute a remote PowerShell command, or automatically modify the Spotify installation. The official desktop installer is required; the Microsoft Store package is not supported by SpotX. The link and rollback notes are maintained in [SPOTX-INTEGRATION.md](SPOTX-INTEGRATION.md).
+
+The existing visualizer was already implemented with four display modes, but its input was restricted to the local WASAPI engine. A new Windows-only process-loopback capture worker now taps the Spotify process tree and forwards its samples through the existing Player waveform API. The capture is process-scoped, does not capture other applications, and is disabled automatically when there is no active ShadeTube Spotify playback request. Process-loopback requires Windows 10 build 20348 or later; on older supported builds Spotify playback continues, but the Spotify visualizer cannot show live samples. Automated Windows build/CI and real-client playback validation remain required before this work is considered fully accepted.
