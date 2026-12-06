@@ -82,7 +82,6 @@ void Settings::load() {
     read(j, "scrobbleEnabled", scrobbleEnabled);
     read(j, "discordEnabled", discordEnabled);
     read(j, "discordAppId", discordAppId);
-    read(j, "sponsorBlockEnabled", sponsorBlockEnabled);
     read(j, "endlessPlayback", endlessPlayback);
     read(j, "smartShuffle", smartShuffle);
     read(j, "enhancedCollections", enhancedCollections);
@@ -235,7 +234,6 @@ void Settings::save() const {
         {"scrobbleEnabled", scrobbleEnabled},
         {"discordEnabled", discordEnabled},
         {"discordAppId", discordAppId},
-        {"sponsorBlockEnabled", sponsorBlockEnabled},
         {"endlessPlayback", endlessPlayback},
         {"smartShuffle", smartShuffle},
         {"enhancedCollections", enhancedCollections},
