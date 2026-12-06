@@ -336,7 +336,7 @@ private:
     };
 
     void loadCurrent(int64_t startMs, bool autoplay);
-    void startResolve(int orderIndex, int64_t startMs, bool autoplay, bool bypassStreamCache);
+    void startResolve(int orderIndex, int64_t startMs, bool autoplay);
     void maybePrefetch();
     void onEngineState(audio::State s, uint64_t tag, uint64_t at);   // at: GetTickCount64() on the engine thread
     void onEngineEnded(uint64_t finished, uint64_t next);
