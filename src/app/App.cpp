@@ -25,7 +25,6 @@
 #include "app/PageWidgets.h"
 #include "app/Pages.h"
 #include "app/PodcastUi.h"
-#include "app/Preview.h"
 #include "app/HomeCustomize.h"
 #include "app/PrivateSession.h"
 #include "app/Router.h"
@@ -851,10 +850,9 @@ void App::showShell() {
     ui::startScrollDemo(*window_);   // dev: SHADETUBE_SCROLL_DEMO (docs/DEVELOPMENT.md 5.4)
     commands::initSystemFeatures();   // key bindings cleanup + the "Windows ile başlat" Run value
     wireSession();
-    // Restore a saved sp_dc (starts a background token + library fetch). With no session and not in preview,
-    // greet the user with the connect screen; they can still choose "Spotify olmadan keşfet".
+    // Restore the saved Spotify session; without one, show the Spotify connection screen.
     session_->restore();
-    if ((!options_.preview && !session_->loggedIn() && session_->state() != spotify::SessionState::Connecting) ||
+    if ((!session_->loggedIn() && session_->state() != spotify::SessionState::Connecting) ||
         options_.route == "connect")
         shell_->setConnect(true);
     shell_->sidebar()->refresh();
@@ -887,15 +885,6 @@ void App::showShell() {
     startRoute_ = start;
     router_->navigate(start, true);
     if (player_) player_->restoreSession();
-    if (player_ && !options_.previewPlay.empty()) {
-        // Dev: "Artist - Title" -> a synthetic catalog track through the real match + stream pipeline.
-        catalog::Track t;
-        const auto dash = options_.previewPlay.find(" - ");
-        t.artists.push_back({"", dash == std::string::npos ? "" : options_.previewPlay.substr(0, dash)});
-        t.name = dash == std::string::npos ? options_.previewPlay : options_.previewPlay.substr(dash + 3);
-        t.id = "preview:" + options_.previewPlay;
-        player_->playContext({t}, 0, {"preview", tr(L"Önizleme")});
-    }
     if (player_ && !options_.playEpisode.empty()) devPlayEpisode(options_.playEpisode);
     if (options_.route == "nowplaying" || options_.route == "lyrics")
         Dispatcher::post([this] { ctx().toggleNowPlaying(true); });
@@ -1078,7 +1067,6 @@ bool App::handleKey(const ui::KeyEvent& e) {
     if (!inText) {
         switch (e.vk) {
         case VK_ESCAPE:
-            if (preview::handleEscape()) return true;   // a song preview (menu / key) stops first
             if (shell_->nowPlaying()) {
                 shell_->setNowPlaying(false);
                 return true;
