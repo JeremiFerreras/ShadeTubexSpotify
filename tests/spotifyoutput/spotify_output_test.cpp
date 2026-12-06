@@ -275,6 +275,10 @@ void testRemoteOutputContract() {
     CHECK(player.current() && player.current()->id == upcomingProbe.id);
     CHECK(output->opened.size() == beforeUpcomingMirror);
 
+    // ShadeTube stores volume while no track is active; the real backend applies it only after
+    // ShadeTube has opened a track, so an unrelated Spotify session is left alone.
+    CHECK(output->addedToSpotifyQueue.empty());
+
     // A natural end advances the app-owned queue and opens the next Spotify URI.
     output->finishCurrent();
     CHECK(st::Dispatcher::pump(std::chrono::milliseconds(500), [&] {

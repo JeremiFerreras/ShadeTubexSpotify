@@ -275,9 +275,10 @@ SpotifyDesktopOutput::~SpotifyDesktopOutput() {
         // closing ShadeTube does not leave audio running invisibly in the background.
         {
             std::lock_guard lock(mutex_);
+            const bool ownsPlayback = request_.has_value() && tag_.load(std::memory_order_acquire) != 0;
             shutdownRequested_ = true;
             commands_.clear();
-            commands_.push_back({CommandType::Pause, 0});
+            if (ownsPlayback) commands_.push_back({CommandType::Pause, 0});
         }
         wake_.notify_all();
         {
@@ -400,6 +401,7 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
         request.openedAt = std::chrono::steady_clock::now();
         request_ = request;
         commands_.clear();
+        volumeDirty_ = true; // a relaunched Spotify audio session needs ShadeTube's stored volume
         positionBaseMs_.store(request.startMs, std::memory_order_relaxed);
         durationMs_.store(request.durationMs, std::memory_order_relaxed);
         positionAt_ = std::chrono::steady_clock::now();
@@ -587,6 +589,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         }
         std::deque<Command> commands = std::move(pendingCommands);
         commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
+        const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
 
         const auto now = std::chrono::steady_clock::now();
         // Keep Spotify's UI hidden throughout playback. Spotify can restore its top-level window
@@ -620,7 +623,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         if (session) {
             // Apply ShadeTube's shuffle / repeat controls to Spotify's own playback session.
             const uint64_t desiredModesGeneration = modesGeneration_.load(std::memory_order_acquire);
-            if (desiredModesGeneration != appliedModesGeneration && now >= nextModesRetry) {
+            if (requestActive && desiredModesGeneration != appliedModesGeneration && now >= nextModesRetry) {
                 try {
                     const int mode = repeatMode_.load(std::memory_order_acquire);
                     const auto repeat = mode == 2
@@ -657,7 +660,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 // Reflect Spotify's current settings instead of forcing its shuffle/repeat state off at launch.
                 const auto reportedShuffle = playback.IsShuffleActive();
                 const auto reportedRepeat = playback.AutoRepeatMode();
-                if (reportedShuffle && reportedRepeat) {
+                if (requestActive && reportedShuffle && reportedRepeat) {
                     const bool shuffle = reportedShuffle.Value();
                     const auto nativeRepeat = reportedRepeat.Value();
                     const int repeat = nativeRepeat == winrt::Windows::Media::MediaPlaybackAutoRepeatMode::Track ? 2
@@ -678,7 +681,6 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 bool isPlaying =
                     playback.PlaybackStatus() == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
 
-                const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
                 if (request && !requestActive) commands.clear();
 
                 bool justConfirmed = false;
@@ -807,7 +809,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     if (!requestActive) lastPublishedState_ = -1;
                 }
 
-                if (volumePending || now >= nextVolumeApply) {
+                if (requestActive && (volumePending || now >= nextVolumeApply)) {
                     applySpotifyVolume(volume_.load(std::memory_order_relaxed));
                     volumePending = false;
                     nextVolumeApply = now + std::chrono::seconds(2);
@@ -845,7 +847,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 endedGeneration = request->generation;
                 emitError(request->tag, "Spotify Desktop did not expose a media session within 60 seconds.");
             }
-            if (volumePending || now >= nextVolumeApply) {
+            if (requestActive && (volumePending || now >= nextVolumeApply)) {
                 applySpotifyVolume(volume_.load(std::memory_order_relaxed));
                 volumePending = false;
                 nextVolumeApply = now + std::chrono::seconds(2);
