@@ -158,17 +158,22 @@ bool resolveLightTheme(ThemeMode mode) {
 
 App::App(LaunchOptions options) : options_(std::move(options)) {
     startedAt_ = ui::frame::realNow();
+#ifndef _WIN32
     YoutubeExplode::YoutubeClientOptions yto;
     yto.httpClient = http::client();
     yto.language = i18n::code();
     yto.region = Settings::get().region;
     matcher_ = std::make_unique<youtube::MatchService>(YoutubeExplode::YoutubeClient(yto));
-    // Song cache: read on a worker right away (a play before that loads it on its own worker).
+    // Song cache is used only by the non-Spotify audio-engine build.
     audioCache_ = std::make_unique<player::AudioCache>(paths::cacheDir() / L"audio");
     audioCache_->setLimit(int64_t{Settings::get().audioCacheMb} << 20);
     background(Priority::Low, [cache = audioCache_.get()] { cache->load(); });
-    player_ = std::make_unique<player::Player>(*matcher_);
+    player_ = std::make_unique<player::Player>(matcher_.get());
     player_->setCache(audioCache_.get());
+#else
+    // Spotify Desktop owns audio decoding. Do not instantiate the old stream resolver or disk audio cache.
+    player_ = std::make_unique<player::Player>(nullptr);
+#endif
 #ifdef _WIN32
     // Spotify Desktop owns music decoding/output; ShadeTube keeps the catalog and queue.
     player_->setRemoteOutput(std::make_shared<SpotifyDesktopOutput>(Settings::get().volume), false);
