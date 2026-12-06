@@ -62,6 +62,8 @@ public:
         (void)info;
         return false;
     }
+    // Notify an output that its visualizer is open; implementations may start an optional capture tap.
+    virtual void setVisualizerCaptureEnabled(bool enabled) { (void)enabled; }
     virtual audio::AudioEngine::Clock clock() const = 0;
     // The device plays WebM / Opus (YouTube's high quality stream) as it is. False: the player asks for AAC, which every
     // device takes without a transcode.
