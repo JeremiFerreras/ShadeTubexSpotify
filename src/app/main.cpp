@@ -107,6 +107,7 @@ static st::app::LaunchOptions parseArgs() {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
+        if (a == L"--preview") o.preview = true;
         else if (a == L"--login") o.login = true;
         else if (a == L"--download" && i + 1 < argc) o.download = st::toUtf8(argv[++i]);
         else if (a == L"--open-link" && i + 1 < argc) o.openLink = argv[++i];
