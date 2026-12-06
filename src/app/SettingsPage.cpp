@@ -362,9 +362,11 @@ private:
 
         c = card("playback", "play", tr(L"Oynatma"), tr(L"Spotify Desktop ve çalma sırası"));
         {
+#ifndef _WIN32
             buildEndlessPlaybackRows(c, rebuilder());
-            buildSmartShuffleRows(c, rebuilder());
             buildVideoRows(c, rebuilder());
+#endif
+            buildSmartShuffleRows(c, rebuilder());
             buildAudioFocusRows(c, rebuilder());   // headphones / Bluetooth gone, calls (app/AudioFocusUi.cpp)
         }
 
@@ -380,9 +382,11 @@ private:
             buildLyricsSourceRows(c, rebuilder());
         }
 
-        // Equalizer, crossfade, output device.
+#ifndef _WIN32
+        // Equalizer, crossfade, output device: only applies to ShadeTube's own audio engine.
         c = card("audio", "sliders", tr(L"Ses"), tr(L"Ses dengeleme, şarkı geçişi, ekolayzer, çıkış aygıtı"));
         buildAudioRows(c, rebuilder());
+#endif
 
 #ifdef _WIN32
         c = card("appearance", "palette", tr(L"Görünüm"),
