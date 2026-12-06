@@ -5,8 +5,11 @@
 
 namespace st::app {
 
+void showEpisodeMenu(const catalog::Track&, gfx::Point) {}
 void openEpisodeShow(const catalog::Track&) {}
 void paintEpisodeNotes(gfx::Canvas&, const gfx::Rect&, const catalog::Track&) {}
+int podcastNewEpisodeCount() { return 0; }
+void devPlayEpisode(const std::string&) {}
 
 namespace podcast {
 
