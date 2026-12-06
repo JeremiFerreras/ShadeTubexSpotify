@@ -48,14 +48,6 @@ int integer(const json& j, const char* key, int def = 0) {
     return v.is_number_integer() ? v.get<int>() : def;
 }
 
-bool validSpotifyTrackUri(std::string_view uri) {
-    constexpr std::string_view prefix = "spotify:track:";
-    if (uri.size() != prefix.size() + 22 || uri.substr(0, prefix.size()) != prefix) return false;
-    for (const unsigned char c : uri.substr(prefix.size()))
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
-    return true;
-}
-
 std::vector<Image> imagesFrom(const json& sources) {
     std::vector<Image> out;
     if (!sources.is_array()) return out;
