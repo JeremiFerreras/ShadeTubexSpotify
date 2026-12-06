@@ -117,6 +117,7 @@ public:
     }
     bool acceptsWebm() const override { return false; }
     bool requiresStream() const override { return false; }
+    void setVisualizerCaptureEnabled(bool enabled) override { visualizerCaptureEnabled = enabled; }
     bool waveform(float* samples, int count, st::audio::AudioEngine::WaveInfo* info = nullptr) const override {
         if (!waveformAvailable || !samples || count <= 0) {
             if (samples && count > 0) std::fill(samples, samples + count, 0.f);
@@ -157,6 +158,7 @@ public:
     bool shuffleEnabled = false;
     int repeatMode = 0;
     bool waveformAvailable = false;
+    bool visualizerCaptureEnabled = false;
     float waveformValue = 0.25f;
     uint64_t waveformPosition = 4096;
     std::vector<std::string> addedToSpotifyQueue;
@@ -203,6 +205,10 @@ void testRemoteOutputContract() {
     CHECK(!player.usesRemoteOutput());
     player.setRemoteOutput(output, false);
     CHECK(player.usesRemoteOutput());
+    player.setVisualizerCaptureEnabled(true);
+    CHECK(output->visualizerCaptureEnabled);
+    player.setVisualizerCaptureEnabled(false);
+    CHECK(!output->visualizerCaptureEnabled);
 
     // The visualizer must use the active remote output's tap when Spotify owns the audio device.
     float remoteWave[8]{};
