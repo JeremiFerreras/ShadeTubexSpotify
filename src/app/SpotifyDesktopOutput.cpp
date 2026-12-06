@@ -244,8 +244,8 @@ wm::GlobalSystemMediaTransportControlsSession findSpotifySession(
     return fallback;
 }
 
-std::string mediaKey(const std::string& title, const std::string& artist) {
-    return normalized(title) + "|" + normalized(artist);
+std::string mediaKey(const std::string& title, const std::string& artist, const std::string& album) {
+    return normalized(title) + "|" + normalized(artist) + "|" + normalized(album);
 }
 
 } // namespace
@@ -269,6 +269,24 @@ void SpotifyDesktopOutput::setTrackChangedHandler(
     std::function<void(const catalog::Track&, uint64_t)> handler) {
     std::lock_guard lock(mutex_);
     trackChangedHandler_ = std::move(handler);
+}
+
+void SpotifyDesktopOutput::setPlaybackModesChangedHandler(std::function<void(bool, int)> handler) {
+    {
+        std::lock_guard lock(mutex_);
+        playbackModesChangedHandler_ = std::move(handler);
+    }
+    playbackModesHandlerGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    wake_.notify_all();
+}
+
+void SpotifyDesktopOutput::emitPlaybackModesChanged(bool shuffle, int repeatMode) {
+    std::function<void(bool, int)> callback;
+    {
+        std::lock_guard lock(mutex_);
+        callback = playbackModesChangedHandler_;
+    }
+    if (callback) callback(shuffle, repeatMode);
 }
 
 void SpotifyDesktopOutput::emitTrackChanged(catalog::Track track, uint64_t tag) {
@@ -490,6 +508,9 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     uint64_t endedGeneration = 0;
     uint64_t pendingGeneration = 0;
     std::string lastMedia;
+    std::optional<bool> lastObservedShuffle;
+    std::optional<int> lastObservedRepeat;
+    uint64_t lastModesHandlerGeneration = std::numeric_limits<uint64_t>::max();
     int64_t lastPosition = 0;
     int64_t lastDuration = 0;
     bool volumePending = true;
@@ -591,8 +612,27 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 const auto playback = session.GetPlaybackInfo();
                 const std::string title = winrt::to_string(properties.Title());
                 const std::string artist = winrt::to_string(properties.Artist());
+                const std::string album = winrt::to_string(properties.AlbumTitle());
                 const std::string appId = winrt::to_string(session.SourceAppUserModelId());
-                const std::string key = mediaKey(title, artist);
+                const std::string key = mediaKey(title, artist, album);
+
+                // Reflect Spotify's current settings instead of forcing its shuffle/repeat state off at launch.
+                const auto reportedShuffle = playback.IsShuffleActive();
+                const auto reportedRepeat = playback.AutoRepeatMode();
+                if (reportedShuffle && reportedRepeat) {
+                    const bool shuffle = reportedShuffle.Value();
+                    const auto nativeRepeat = reportedRepeat.Value();
+                    const int repeat = nativeRepeat == winrt::Windows::Media::MediaPlaybackAutoRepeatMode::Track ? 2
+                                     : nativeRepeat == winrt::Windows::Media::MediaPlaybackAutoRepeatMode::List ? 1 : 0;
+                    const uint64_t handlerGeneration = playbackModesHandlerGeneration_.load(std::memory_order_acquire);
+                    if (!lastObservedShuffle || !lastObservedRepeat || *lastObservedShuffle != shuffle ||
+                        *lastObservedRepeat != repeat || lastModesHandlerGeneration != handlerGeneration) {
+                        lastObservedShuffle = shuffle;
+                        lastObservedRepeat = repeat;
+                        lastModesHandlerGeneration = handlerGeneration;
+                        emitPlaybackModesChanged(shuffle, repeat);
+                    }
+                }
 
                 const int64_t position = std::max<int64_t>(0, (timeline.Position() - timeline.StartTime()).count() / 10000);
                 const int64_t duration = std::max<int64_t>(
@@ -641,14 +681,14 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                         observed.id = "spotify:external:" + key;
                         observed.name = title;
                         if (!artist.empty()) observed.artists = {{ "", artist }};
-                        observed.album.name = winrt::to_string(properties.AlbumTitle());
+                        observed.album.name = album;
                         observed.durationMs = static_cast<int>(std::clamp<int64_t>(
                             duration, 0, std::numeric_limits<int>::max()));
                         observed.trackNumber = static_cast<int>(properties.TrackNumber());
                         observed.playable = false; // GSMTC supplies display metadata, not the Spotify track URI.
                         emitTrackChanged(std::move(observed), request->tag);
                         endCandidateAt = {};
-                    } else if (stoppedAtEnd && reachedEnd) {
+                    } else if (stoppedAtEnd && (reachedEnd || endCandidateAt != std::chrono::steady_clock::time_point{})) {
                         // Autoplay may publish its next item a little after the outgoing session
                         // reports Stopped. Wait briefly before allowing ShadeTube to advance.
                         if (endCandidateAt == std::chrono::steady_clock::time_point{}) {
@@ -674,13 +714,20 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     for (const auto& command : commands) {
                         switch (command.type) {
                         case CommandType::Play:
+                            if (endedGeneration == request->generation) { endedGeneration = 0; endCandidateAt = {}; }
                             if (session.TryPlayAsync().get()) isPlaying = true;
                             break;
                         case CommandType::Pause:
                             if (session.TryPauseAsync().get()) isPlaying = false;
                             break;
-                        case CommandType::Next: (void)session.TrySkipNextAsync().get(); break;
-                        case CommandType::Previous: (void)session.TrySkipPreviousAsync().get(); break;
+                        case CommandType::Next:
+                            if (endedGeneration == request->generation) { endedGeneration = 0; endCandidateAt = {}; }
+                            (void)session.TrySkipNextAsync().get();
+                            break;
+                        case CommandType::Previous:
+                            if (endedGeneration == request->generation) { endedGeneration = 0; endCandidateAt = {}; }
+                            (void)session.TrySkipPreviousAsync().get();
+                            break;
                         case CommandType::Seek:
                             if (session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get())
                                 publishedPosition = command.positionMs;
@@ -737,6 +784,9 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             }
         } else {
             appliedModesGeneration = 0;
+            lastObservedShuffle.reset();
+            lastObservedRepeat.reset();
+            lastModesHandlerGeneration = std::numeric_limits<uint64_t>::max();
             // Spotify may take a few polling cycles to expose GSMTC after ShellExecute. Defer
             // commands only while this exact request is active; a Stop with no session is a no-op.
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&

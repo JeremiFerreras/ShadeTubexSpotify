@@ -57,13 +57,13 @@ bool QueueState::normalize() {
         order.resize(static_cast<size_t>(n));
         std::iota(order.begin(), order.end(), 0);
     }
-    // Nameless items can't play (Player::playContext drops them too): out, keeping the slot on the same song.
+    // Nameless and explicitly unplayable items cannot be resumed: drop them, keeping the slot on the same song.
     const int curItem = pos >= 0 && pos < n ? order[static_cast<size_t>(pos)] : -1;
-    if (std::any_of(items.begin(), items.end(), [](const Track& t) { return t.name.empty(); })) {
+    if (std::any_of(items.begin(), items.end(), [](const Track& t) { return t.name.empty() || !t.playable; })) {
         std::vector<int> newIndex(static_cast<size_t>(n), -1);
         std::vector<Track> kept;
         for (int i = 0; i < n; ++i)
-            if (!items[static_cast<size_t>(i)].name.empty()) {
+            if (!items[static_cast<size_t>(i)].name.empty() && items[static_cast<size_t>(i)].playable) {
                 newIndex[static_cast<size_t>(i)] = static_cast<int>(kept.size());
                 kept.push_back(std::move(items[static_cast<size_t>(i)]));
             }
@@ -166,6 +166,7 @@ json QueueSet::trackToJson(const Track& t) {
               {"ali", t.album.id}, {"img", imgs}, {"e", t.explicitContent}};
     if (t.recommended) item["rec"] = true;
     if (t.queued) item["q"] = true;
+    if (!t.playable) item["p"] = false;
     return item;
 }
 
@@ -182,6 +183,7 @@ Track QueueSet::trackFromJson(const json& it) {
     t.album.name = str("al");
     t.album.id = str("ali");
     if (const auto e = it.find("e"); e != it.end() && e->is_boolean()) t.explicitContent = e->get<bool>();
+    if (const auto p = it.find("p"); p != it.end() && p->is_boolean()) t.playable = p->get<bool>();
     if (const auto r = it.find("rec"); r != it.end() && r->is_boolean()) t.recommended = r->get<bool>();
     if (const auto q = it.find("q"); q != it.end() && q->is_boolean()) t.queued = q->get<bool>();
     if (const auto a = it.find("a"); a != it.end() && a->is_array())
@@ -232,7 +234,7 @@ QueueState QueueSet::stateFromJson(const json& j) {
     bool ranked = true;
     for (const auto& it : *itemsIt) {
         Track t = trackFromJson(it);
-        if (t.name.empty()) continue;
+        if (t.name.empty() || !t.playable) continue;
         const auto o = it.find("o");
         if (o != it.end() && o->is_number_integer()) ranks.push_back(o->get<int64_t>());
         else ranked = false;

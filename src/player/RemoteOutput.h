@@ -27,6 +27,7 @@ public:
     virtual void setTrackChangedHandler(std::function<void(const catalog::Track&, uint64_t)> handler) {
         (void)handler;
     }
+    virtual void setPlaybackModesChangedHandler(std::function<void(bool, int)> handler) { (void)handler; }
     virtual bool handlesAutoplay() const { return false; }
     virtual void setShuffle(bool enabled) { (void)enabled; }
     // Player::RepeatMode values are passed as 0=Off, 1=All/Context, 2=One/Track.

@@ -56,6 +56,9 @@ public:
     void setTrackChangedHandler(std::function<void(const Track&, uint64_t)> handler) override {
         trackChangedHandler_ = std::move(handler);
     }
+    void setPlaybackModesChangedHandler(std::function<void(bool, int)> handler) override {
+        playbackModesChangedHandler_ = std::move(handler);
+    }
     bool handlesAutoplay() const override { return true; }
     void setShuffle(bool enabled) override { shuffleEnabled = enabled; }
     void setRepeatMode(int mode) override { repeatMode = mode; }
@@ -117,7 +120,6 @@ public:
 
     void finishCurrent() {
         const uint64_t finished = tag_;
-        tag_ = 0;
         positionMs_ = durationMs_;
         playing_ = false;
         if (events_.onEnded && finished) events_.onEnded(finished, 0);
@@ -129,6 +131,9 @@ public:
     }
     void reportTrackChanged(const Track& track) {
         if (trackChangedHandler_ && tag_) trackChangedHandler_(track, tag_);
+    }
+    void reportPlaybackModes(bool shuffle, int repeat) {
+        if (playbackModesChangedHandler_) playbackModesChangedHandler_(shuffle, repeat);
     }
 
     std::vector<OpenCall> opened;
@@ -150,6 +155,7 @@ private:
 
     st::audio::EngineEvents events_;
     std::function<void(const Track&, uint64_t)> trackChangedHandler_;
+    std::function<void(bool, int)> playbackModesChangedHandler_;
     uint64_t tag_ = 0;
     int64_t positionMs_ = 0;
     int64_t durationMs_ = 0;
@@ -179,13 +185,20 @@ void testRemoteOutputContract() {
     st::youtube::MatchService matcher{YoutubeExplode::YoutubeClient()};
     Player player(matcher);
     auto output = std::make_shared<FakeSpotifyOutput>();
+    output->shuffleEnabled = true;
+    output->repeatMode = 2;
     player.setRemoteOutput(output, false);
+    output->reportPlaybackModes(true, 2);
+    drainUi();
+    CHECK(st::Settings::get().shuffle);
+    CHECK(st::Settings::get().repeat == st::RepeatMode::One);
+    player.setShuffle(false);
+    CHECK(!output->shuffleEnabled);
     player.setShuffle(true);
     CHECK(output->shuffleEnabled);
-    player.setShuffle(false);
-    player.setRepeat(Player::RepeatMode::All);
+    player.setRepeat(st::RepeatMode::All);
     CHECK(output->repeatMode == 1);
-    player.setRepeat(Player::RepeatMode::Off);
+    player.setRepeat(st::RepeatMode::Off);
     CHECK(output->repeatMode == 0);
 
     int errorCount = 0;
@@ -287,6 +300,14 @@ void testRemoteOutputContract() {
     CHECK(player.current() && player.current()->id == recommendation.id);
     CHECK(player.current() && !player.current()->playable);
     CHECK(output->opened.size() == beforeAutoplayHandoff);
+    output->finishCurrent();
+    drainUi();
+    CHECK(player.status() == Status::Idle);
+    const int playCallsBeforeExternalResume = output->playCalls;
+    player.play();
+    drainUi();
+    CHECK(output->playCalls == playCallsBeforeExternalResume + 1);
+    CHECK(player.status() == Status::Playing);
     player.next();
     drainUi();
     CHECK(output->skipNextCalls == 1);

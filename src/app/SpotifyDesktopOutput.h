@@ -29,6 +29,7 @@ public:
 
     void setEvents(audio::EngineEvents events) override;
     void setTrackChangedHandler(std::function<void(const catalog::Track&, uint64_t)> handler) override;
+    void setPlaybackModesChangedHandler(std::function<void(bool, int)> handler) override;
     bool handlesAutoplay() const override { return true; }
     void setShuffle(bool enabled) override;
     void setRepeatMode(int mode) override;
@@ -78,6 +79,7 @@ private:
     void emitEnded(uint64_t tag);
     void emitError(uint64_t tag, const std::string& message);
     void emitTrackChanged(catalog::Track track, uint64_t tag);
+    void emitPlaybackModesChanged(bool shuffle, int repeatMode);
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
@@ -85,6 +87,8 @@ private:
     std::optional<Request> request_;
     audio::EngineEvents events_;
     std::function<void(const catalog::Track&, uint64_t)> trackChangedHandler_;
+    std::function<void(bool, int)> playbackModesChangedHandler_;
+    std::atomic<uint64_t> playbackModesHandlerGeneration_{0};
     std::jthread worker_;
 
     std::atomic<uint64_t> tag_{0};
@@ -100,7 +104,7 @@ private:
     std::atomic<int> lastPublishedState_{-1};
     std::atomic<bool> shuffleEnabled_{false};
     std::atomic<int> repeatMode_{0}; // Player::RepeatMode: 0=Off, 1=All, 2=One
-    std::atomic<uint64_t> modesGeneration_{1};
+    std::atomic<uint64_t> modesGeneration_{0}; // preserve Spotify's native settings on startup
 };
 
 } // namespace st::app

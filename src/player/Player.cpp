@@ -69,7 +69,10 @@ bool sameRemoteTrack(const Track& existing, const Track& observed) {
     if (aTitle.empty() || aTitle != bTitle) return false;
     const std::string aArtist = normalizedTrackText(existing.artistLine());
     const std::string bArtist = normalizedTrackText(observed.artistLine());
-    return !aArtist.empty() && aArtist == bArtist;
+    if (aArtist.empty() || aArtist != bArtist) return false;
+    const std::string aAlbum = normalizedTrackText(existing.album.name);
+    const std::string bAlbum = normalizedTrackText(observed.album.name);
+    return aAlbum.empty() || bAlbum.empty() || aAlbum == bAlbum;
 }
 } // namespace
 
@@ -659,6 +662,15 @@ void Player::togglePause() {
 
 void Player::play() {
     if (!current() || filtered(Command::Play)) return;
+    if (remote_ && !remote_->requiresStream() && !current()->playable &&
+        current()->id.rfind("spotify:external:", 0) == 0) {
+        if (currentTag_ && outTag() == currentTag_) {
+            remote_->play();
+            status_ = Status::Buffering;
+            notify();
+        }
+        return; // this GSMTC-only row cannot be reopened with a fabricated Spotify URI
+    }
     // A Spotify mapping may still be resolving on a worker. Preserve the user's play intent without
     // restarting the lookup or sending a transport command for a session that has not been opened yet.
     if (remote_ && !remote_->requiresStream() && status_ == Status::Resolving) {
@@ -762,7 +774,10 @@ void Player::advance(bool userInitiated) {
 
 void Player::stopAtEnd() {
     status_ = Status::Idle;
-    outStop();
+    const Track* playing = current();
+    const bool externalSpotifyTrack = remote_ && !remote_->requiresStream() && playing &&
+        !playing->playable && playing->id.rfind("spotify:external:", 0) == 0;
+    if (!externalSpotifyTrack) outStop();
     endedAtEnd_ = true;
     notify();
     checkQueueLow();
@@ -1316,7 +1331,10 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
     const bool loaded = current() && currentTag_ != 0 && status_ != Status::Idle && status_ != Status::Error;
     dropPrepared();
     outStop();
-    if (remote_) remote_->setTrackChangedHandler({});
+    if (remote_) {
+        remote_->setTrackChangedHandler({});
+        remote_->setPlaybackModesChangedHandler({});
+    }
     remote_ = std::move(output);
     if (remote_) {
         engine_->stop();
@@ -1327,8 +1345,12 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
                 onRemoteTrackChanged(track, tag);
             });
         });
-        remote_->setShuffle(shuffle_);
-        remote_->setRepeatMode(static_cast<int>(repeat_));
+        remote_->setPlaybackModesChangedHandler([this, ref = life_.ref()](bool shuffle, int repeat) {
+            Dispatcher::post([this, ref, shuffle, repeat] {
+                if (ref.expired()) return;
+                onRemotePlaybackModesChanged(shuffle, repeat);
+            });
+        });
     }
     ST_LOG_INFO("player", "output: {}{}", remote_ ? (remote_->requiresStream() ? "cast device" : "Spotify Desktop") : "this PC",
                 loaded ? (wasPlaying && keepPlaying ? ", playing on" : ", paused") : "");
@@ -1345,6 +1367,31 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
 // A remote output may advance by itself (Autoplay / recommendations). Mirror that choice in ShadeTube's
 // visible queue so the app continues to reflect the player that is producing the sound.
 void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
+void Player::onRemotePlaybackModesChanged(bool shuffle, int repeatMode) {
+    const RepeatMode repeat = static_cast<RepeatMode>(std::clamp(repeatMode, 0, 2));
+    bool changed = false;
+    if (shuffle_ != shuffle) {
+        shuffle_ = shuffle;
+        Settings::get().shuffle = shuffle;
+        if (!items_.empty()) {
+            const int keep = pos_ >= 0 ? order_[static_cast<size_t>(pos_)] : -1;
+            rebuildOrder(keep);
+            dropPrepared();
+        }
+        changed = true;
+    }
+    if (repeat_ != repeat) {
+        repeat_ = repeat;
+        Settings::get().repeat = repeat;
+        dropPrepared();
+        changed = true;
+    }
+    if (changed) {
+        Settings::get().markDirty();
+        notify();
+    }
+}
+
     if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
 
     int slot = -1;
@@ -1633,7 +1680,10 @@ void Player::saveSession() const {
     // Kept tiny on purpose: ids + minimal display data of up to 500 items per queue — a window of the play order around
     // the current track (endless playback grows queues past 500), with the current track's id to re-find it. The active
     // queue is the top level (as before several queues); the others are under "queues" (player/Queues.h).
-    nlohmann::json j = QueueSet::stateToJson(items_, order_, pos_, context_, live_ ? 0 : positionMs(), shuffle_, repeat_);
+    const Track* playing = current();
+    const bool externalSpotifyTrack = playing && !playing->playable && playing->id.rfind("spotify:external:", 0) == 0;
+    nlohmann::json j = QueueSet::stateToJson(items_, order_, pos_, context_,
+        live_ || externalSpotifyTrack ? 0 : positionMs(), shuffle_, repeat_);
     j["queues"] = queues_.toJson();
     // Saved at exit: core/SafeFile (flushed .tmp + rename, the previous queue kept as .old) - never truncated in place.
     if (!safefile::write(paths::appData() / L"session.json", j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)))
@@ -1707,8 +1757,11 @@ QueueState Player::captureQueue() const {
     s.order = order_;
     s.pos = pos_;
     s.context = context_;
-    // A station resumes live; a queue that ran out starts its last song again.
-    s.positionMs = live_ || (status_ == Status::Idle && endedAtEnd_) ? 0 : std::max<int64_t>(0, positionMs());
+    // A station resumes live; a Spotify-only recommendation has no URI to reopen after a queue switch.
+    const Track* playing = current();
+    const bool externalSpotifyTrack = playing && !playing->playable && playing->id.rfind("spotify:external:", 0) == 0;
+    s.positionMs = live_ || externalSpotifyTrack || (status_ == Status::Idle && endedAtEnd_)
+        ? 0 : std::max<int64_t>(0, positionMs());
     s.shuffle = shuffle_;
     s.repeat = repeat_;
     return s;
