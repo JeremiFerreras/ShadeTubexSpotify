@@ -181,7 +181,8 @@ add_executable(ShadeTube WIN32
     PlaylistDetails.cpp
     PlaylistEditing.cpp PlaylistEditing.h
     PlaylistIO.cpp PlaylistIO.h
-    PlaylistTransfer.cpp PlaylistTransfer.h
+    $<$<NOT:$<BOOL:${WIN32}>>:PlaylistTransfer.cpp>
+    $<$<BOOL:${WIN32}>:PlaylistTransferSpotify.cpp> PlaylistTransfer.h
     ServiceImport.cpp ServiceImport.h
     $<$<NOT:$<BOOL:${WIN32}>>:CatalogMatch.cpp> CatalogMatch.h
     Radio.cpp Radio.h

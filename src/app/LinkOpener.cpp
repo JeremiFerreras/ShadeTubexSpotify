@@ -2,7 +2,9 @@
 
 #include "app/AppContext.h"
 #include "app/Blends.h"
+#ifndef _WIN32
 #include "app/PlaylistTransfer.h"
+#endif
 #include "app/Router.h"
 #include "app/ServiceImport.h"
 #include "app/Source.h"
@@ -14,8 +16,12 @@
 #include "player/Player.h"
 #include "spotify/SpotifyApi.h"
 #include "ui/Window.h"
+#ifndef _WIN32
 #include "youtube/MatchService.h"
+#endif
+#ifndef _WIN32
 #include "ytmusic/Parse.h"
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -140,6 +146,7 @@ void openMbRelease(const std::string& id) {
           });
 }
 
+#ifndef _WIN32
 // The video as a song: title / artist from the video, its thumbnails as the cover, and the video pinned as the match
 // so the player (and "Yanlış eşleşme?", downloads) use exactly this upload.
 void openYouTubeVideo(const std::string& videoId) {
@@ -197,6 +204,7 @@ void openYouTubeVideo(const std::string& videoId) {
               if (auto* p = ctx().player) p->playContext({r->track}, 0, {"link", tr(L"YouTube bağlantısı")});
           });
 }
+#endif
 
 } // namespace
 
@@ -210,10 +218,18 @@ std::wstring linkLabel(const Link& link) {
     case Kind::SpotifyArtist: return tr(L"Spotify sanatçısı");
     case Kind::SpotifyShow: return tr(L"Spotify podcasti");
     case Kind::SpotifyUser: return tr(L"Spotify profili");
-    case Kind::YouTubeVideo: return tr(L"YouTube videosu");
-    case Kind::YouTubePlaylist: return tr(L"YouTube oynatma listesi");
-    case Kind::YtmAlbum: return tr(L"YouTube Music albümü");
-    case Kind::YtmArtist: return tr(L"YouTube Music sanatçısı");
+    case Kind::YouTubeVideo:
+    case Kind::YouTubePlaylist:
+    case Kind::YtmAlbum:
+    case Kind::YtmArtist:
+#ifdef _WIN32
+        return tr(L"Desteklenmeyen bağlantı");
+#else
+        return link.kind == Kind::YouTubeVideo ? tr(L"YouTube videosu")
+             : link.kind == Kind::YouTubePlaylist ? tr(L"YouTube oynatma listesi")
+             : link.kind == Kind::YtmAlbum ? tr(L"YouTube Music albümü")
+             : tr(L"YouTube Music sanatçısı");
+#endif
     case Kind::MbReleaseGroup:
     case Kind::MbRelease: return tr(L"MusicBrainz albümü");
     case Kind::MbArtist: return tr(L"MusicBrainz sanatçısı");
@@ -237,16 +253,32 @@ std::wstring linkAction(const Link& link) {
     case Kind::ServicePlaylist: return tr(L"Yerel listeye aktar");
     case Kind::ServiceAlbum: return tr(L"Albümü aç");
     case Kind::ServiceShortLink: return tr(L"Bağlantıyı aç");
-    case Kind::YouTubeVideo: return tr(L"Videoyu şarkı olarak çal");
-    case Kind::YouTubePlaylist: return source::ytmMode() ? tr(L"Çalma listesini aç") : tr(L"Yerel listeye aktar");
+    case Kind::YouTubeVideo:
+    case Kind::YouTubePlaylist:
+#ifdef _WIN32
+        return tr(L"Desteklenmeyen bağlantı");
+#else
+        return link.kind == Kind::YouTubeVideo ? tr(L"Videoyu şarkı olarak çal")
+                                               : source::ytmMode() ? tr(L"Çalma listesini aç") : tr(L"Yerel listeye aktar");
+#endif
     case Kind::SpotifyAlbum:
     case Kind::MbReleaseGroup:
-    case Kind::YtmAlbum:
     case Kind::MbRelease: return tr(L"Albümü aç");
+    case Kind::YtmAlbum:
+#ifdef _WIN32
+        return tr(L"Desteklenmeyen bağlant");
+#else
+        return tr(L"Albümü aç");
+#endif
     case Kind::SpotifyPlaylist: return tr(L"Çalma listesini aç");
     case Kind::SpotifyArtist:
-    case Kind::YtmArtist:
     case Kind::MbArtist: return tr(L"Sanatçıyı aç");
+    case Kind::YtmArtist:
+#ifdef _WIN32
+        return tr(L"Desteklenmeyen bağlantı");
+#else
+        return tr(L"Sanatçıyı aç");
+#endif
     case Kind::JamInvite: return tr(L"Oturuma katıl");
     case Kind::BlendInvite: return tr(L"Blend'e katıl");
     case Kind::SpotifyShow: return tr(L"Podcasti aç");
@@ -260,7 +292,12 @@ std::wstring linkAction(const Link& link) {
 const char* linkIcon(const Link& link) {
     switch (link.service) {
     case Service::Spotify: return "spotify-link";
-    case Service::YouTube: return "youtube-source";
+    case Service::YouTube:
+#ifdef _WIN32
+        return "link";
+#else
+        return "youtube-source";
+#endif
     case Service::ShadeTube: return "users";
     default: return "link";
     }
@@ -320,17 +357,35 @@ bool openLink(const Link& link) {
         if (router) router->navigate({RouteKind::Profile, link.spotifyUri()});
         break;
     case Kind::SpotifyTrack: openSpotifyTrack(link.spotifyUri()); break;
-    case Kind::YouTubeVideo: openYouTubeVideo(link.id); break;
+    case Kind::YouTubeVideo:
+#ifndef _WIN32
+        openYouTubeVideo(link.id);
+#else
+        toast(tr(L"Este enlace no está disponible en la versión Spotify Desktop."), true);
+#endif
+        break;
     case Kind::YouTubePlaylist:
+#ifndef _WIN32
         // With YouTube Music as the catalog the list opens as its page (which can still copy it into a local list).
         if (source::ytmMode() && router) router->navigate({RouteKind::Playlist, ytm::playlistId(link.id)});
         else transfer::importYouTubePlaylist(link.id);
+#else
+        toast(tr(L"Este enlace no está disponible en la versión Spotify Desktop."), true);
+#endif
         break;
     case Kind::YtmAlbum:
+#ifndef _WIN32
         if (router) router->navigate({RouteKind::Album, ytm::albumId(link.id)});
+#else
+        toast(tr(L"Este enlace no está disponible en la versión Spotify Desktop."), true);
+#endif
         break;
     case Kind::YtmArtist:
+#ifndef _WIN32
         if (router) router->navigate({RouteKind::Artist, ytm::artistId(link.id)});
+#else
+        toast(tr(L"Este enlace no está disponible en la versión Spotify Desktop."), true);
+#endif
         break;
     case Kind::MbReleaseGroup:
         if (router) router->navigate({RouteKind::Album, link.id});
@@ -343,7 +398,13 @@ bool openLink(const Link& link) {
     case Kind::ServicePlaylist:
     case Kind::ServiceAlbum:
     case Kind::ServiceTrack:
-    case Kind::ServiceShortLink: transfer::openServiceLink(link); break;
+    case Kind::ServiceShortLink:
+#ifndef _WIN32
+        transfer::openServiceLink(link);
+#else
+        toast(tr(L"Este enlace externo no está disponible en la versión Spotify Desktop."), true);
+#endif
+        break;
     case Kind::JamInvite:
     case Kind::BlendInvite:
     case Kind::None:
