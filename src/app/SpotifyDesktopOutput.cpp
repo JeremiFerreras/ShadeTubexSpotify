@@ -13,6 +13,7 @@
 #include <ksmedia.h>
 #include <tlhelp32.h>
 #include <wrl/client.h>
+#include <wrl/ftm.h>
 #include <wrl/implements.h>
 
 #include <winrt/base.h>
