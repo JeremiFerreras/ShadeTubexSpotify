@@ -51,11 +51,13 @@ std::unique_ptr<Page> makeCollectionPage(RouteKind kind, const std::string& id);
 std::unique_ptr<Page> makeSearchPage(const std::string& q);
 std::unique_ptr<Page> makeLibraryPage(const std::string& id);
 std::unique_ptr<Page> makeArtistPage(const std::string& id);
+#ifndef _WIN32
 std::unique_ptr<Page> makeDownloadsPage();
-std::unique_ptr<Page> makeStatsPage();
 std::unique_ptr<Page> makeLocalFilesPage(const std::string& id);
 std::unique_ptr<Page> makeRadioPage(const std::string& id);
 std::unique_ptr<Page> makePodcastsPage(const std::string& id);
+#endif
+std::unique_ptr<Page> makeStatsPage();
 std::unique_ptr<Page> makeSmartListPage(const std::string& id);
 std::unique_ptr<Page> makeProfilePage(const std::string& id);
 
@@ -1077,12 +1079,16 @@ std::unique_ptr<Page> createPage(const Route& route) {
     case RouteKind::Playlist: return makeCollectionPage(RouteKind::Playlist, route.id);
     case RouteKind::Album: return makeCollectionPage(RouteKind::Album, route.id);
     case RouteKind::Artist: return makeArtistPage(route.id);
+#ifndef _WIN32
     case RouteKind::Downloads: return makeDownloadsPage();
+#endif
     case RouteKind::Settings: return std::make_unique<SettingsPage>(route.id);
     case RouteKind::Stats: return makeStatsPage();
+#ifndef _WIN32
     case RouteKind::LocalFiles: return makeLocalFilesPage(route.id);
     case RouteKind::Radio: return makeRadioPage(route.id);
     case RouteKind::Podcasts: return makePodcastsPage(route.id);
+#endif
     case RouteKind::SmartList: return makeSmartListPage(route.id);
     case RouteKind::NewReleases: return makeNewReleasesPage();
     case RouteKind::Profile: return makeProfilePage(route.id);

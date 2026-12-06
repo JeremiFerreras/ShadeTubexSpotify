@@ -216,7 +216,12 @@ std::wstring linkLabel(const Link& link) {
     case Kind::SpotifyAlbum: return tr(L"Spotify albümü");
     case Kind::SpotifyPlaylist: return tr(L"Spotify çalma listesi");
     case Kind::SpotifyArtist: return tr(L"Spotify sanatçısı");
-    case Kind::SpotifyShow: return tr(L"Spotify podcasti");
+    case Kind::SpotifyShow:
+#ifdef _WIN32
+        return tr(L"Desteklenmeyen bağlantı");
+#else
+        return tr(L"Spotify podcasti");
+#endif
     case Kind::SpotifyUser: return tr(L"Spotify profili");
     case Kind::YouTubeVideo:
     case Kind::YouTubePlaylist:
@@ -281,7 +286,12 @@ std::wstring linkAction(const Link& link) {
 #endif
     case Kind::JamInvite: return tr(L"Oturuma katıl");
     case Kind::BlendInvite: return tr(L"Blend'e katıl");
-    case Kind::SpotifyShow: return tr(L"Podcasti aç");
+    case Kind::SpotifyShow:
+#ifdef _WIN32
+        return tr(L"Desteklenmeyen bağlantı");
+#else
+        return tr(L"Podcasti aç");
+#endif
     case Kind::SpotifyUser: return tr(L"Profili aç");
     case Kind::None:
     case Kind::Unsupported: break;
@@ -350,8 +360,12 @@ bool openLink(const Link& link) {
     case Kind::SpotifyArtist:
         if (router) router->navigate({RouteKind::Artist, link.spotifyUri()});
         break;
-    case Kind::SpotifyShow:   // Podcastler resolves it to its public feed (app/PodcastsSpotify)
+    case Kind::SpotifyShow:
+#ifdef _WIN32
+        toast(tr(L"Los podcasts de Spotify no están disponibles en esta versión."), true);
+#else
         if (router) router->navigate({RouteKind::Podcasts, link.spotifyUri()});
+#endif
         break;
     case Kind::SpotifyUser:
         if (router) router->navigate({RouteKind::Profile, link.spotifyUri()});
