@@ -26,7 +26,7 @@ enum class Status { Idle, Resolving, Buffering, Playing, Paused, Error };
 
 class Player {
 public:
-    explicit Player(youtube::MatchService& matcher);
+    explicit Player(youtube::MatchService* matcher = nullptr);
     ~Player();
 
     // --- commands (UI thread) -------------------------------------------------------------------
@@ -369,7 +369,7 @@ private:
     static float speedFor(const Track& t);     // the remembered speed of its kind
     audio::SpeechDsp speechOf(const Track& t) const { return speechFor ? speechFor(t) : audio::SpeechDsp{}; }
 
-    youtube::MatchService& matcher_;
+    youtube::MatchService* matcher_ = nullptr;
     std::unique_ptr<audio::AudioEngine> engine_;
     std::shared_ptr<RemoteOutput> remote_;   // a cast device (setRemoteOutput): items play there, the engine is idle
     audio::EngineEvents makeEvents();       // the engine's / a remote output's events, posted to onEngine*()
