@@ -353,7 +353,7 @@ int Player::remainingPlayable(int limit) const {
 // Asked after a track starts and when the queue runs out; posted so the handler never runs inside a load. A station
 // list is not extended with songs.
 void Player::checkQueueLow() {
-    // Spotify Soloist owns Autoplay / recommendation decisions; do not mix in ShadeTube's separate radio queue.
+    // A remote output may own Autoplay / recommendation decisions; do not mix its queue with ShadeTube's radio queue.
     if (!onQueueLow || repeat_ != RepeatMode::Off || live_ || (remote_ && remote_->handlesAutoplay())) return;
     Dispatcher::post([this, ref = life_.ref()] {
         if (ref.expired() || !onQueueLow || repeat_ != RepeatMode::Off || !current()) return;
@@ -1307,8 +1307,8 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
     notify();
 }
 
-// Spotify Soloist may advance by itself (Autoplay / Smart Shuffle). Mirror that choice in ShadeTube's
-// visible queue so the app continues to look and behave like the player that is producing the sound.
+// A remote output may advance by itself (Autoplay / recommendations). Mirror that choice in ShadeTube's
+// visible queue so the app continues to reflect the player that is producing the sound.
 void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
     if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
 
