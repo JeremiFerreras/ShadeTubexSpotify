@@ -100,6 +100,7 @@ private:
     audio::Spectrum visualizerSpectrum_;
     std::jthread visualizerCaptureWorker_;
     std::atomic<bool> visualizerCaptureRequested_{false};
+    std::atomic<uint64_t> visualizerRequestGeneration_{0};
     std::atomic<bool> visualizerCaptureEnabled_{false};
 
     std::atomic<uint64_t> tag_{0};
