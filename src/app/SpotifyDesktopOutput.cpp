@@ -442,11 +442,13 @@ void SpotifyDesktopOutput::pause() { enqueue({CommandType::Pause, 0}); }
 
 void SpotifyDesktopOutput::stop() {
     const uint64_t oldTag = tag_.exchange(0, std::memory_order_acq_rel);
-    playing_.store(false, std::memory_order_relaxed);
-    positionBaseMs_.store(0, std::memory_order_relaxed);
-    durationMs_.store(0, std::memory_order_relaxed);
     {
         std::lock_guard lock(mutex_);
+        // Keep the position, its timestamp and playing flag as one coherent snapshot for the lyrics clock.
+        playing_.store(false, std::memory_order_relaxed);
+        positionBaseMs_.store(0, std::memory_order_relaxed);
+        positionAt_ = std::chrono::steady_clock::now();
+        durationMs_.store(0, std::memory_order_relaxed);
         request_.reset();
         commands_.clear();
         // A Stop with no active ShadeTube tag must not pause an independently started Spotify session.
@@ -478,16 +480,17 @@ uint64_t SpotifyDesktopOutput::currentTag() const {
 }
 
 int64_t SpotifyDesktopOutput::positionMs() const {
+    // The base position, its timestamp and playing flag must come from the same poll. Reading the
+    // atomics before taking the mutex allowed a new position to be paired with the previous poll's
+    // timestamp, which could jump the lyric fill forward by almost one polling interval.
+    std::lock_guard lock(mutex_);
     int64_t position = positionBaseMs_.load(std::memory_order_relaxed);
-    if (!playing_.load(std::memory_order_relaxed)) return position;
-    std::chrono::steady_clock::time_point at;
-    {
-        std::lock_guard lock(mutex_);
-        at = positionAt_;
+    if (playing_.load(std::memory_order_relaxed)) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - positionAt_).count();
+        position += std::max<int64_t>(0, elapsed);
     }
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - at).count();
     const int64_t duration = durationMs_.load(std::memory_order_relaxed);
-    position += std::max<int64_t>(0, elapsed);
     return duration > 0 ? std::min(position, duration) : position;
 }
 
@@ -647,6 +650,17 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 // while the URI launch is still switching away from the song that was playing.
                 const auto properties = session.TryGetMediaPropertiesAsync().get();
                 const auto timeline = session.GetTimelineProperties();
+                const auto timelineReadAt = std::chrono::steady_clock::now();
+                // GSMTC Position is explicitly current as of LastUpdatedTime, not as of this poll.
+                // Convert its age to the steady clock so metadata/command work below cannot add
+                // variable latency to ShadeTube's lyrics clock.
+                auto timelineAge = winrt::clock::now() - timeline.LastUpdatedTime();
+                if (timelineAge < winrt::clock::duration::zero()) timelineAge = winrt::clock::duration::zero();
+                const auto maxTimelineAge =
+                    std::chrono::duration_cast<winrt::clock::duration>(std::chrono::seconds(10));
+                timelineAge = std::min(timelineAge, maxTimelineAge);
+                const auto timelineSampleAt = timelineReadAt -
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(timelineAge);
                 const auto playback = session.GetPlaybackInfo();
                 const std::string title = winrt::to_string(properties.Title());
                 const std::string artist = winrt::to_string(properties.Artist());
@@ -675,12 +689,14 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 const int64_t position = std::max<int64_t>(0, (timeline.Position() - timeline.StartTime()).count() / 10000);
                 const int64_t duration = std::max<int64_t>(
                     0, (timeline.EndTime() - timeline.StartTime()).count() / 10000);
-                bool isPlaying =
+                const bool wasPlayingAtTimelineSample =
                     playback.PlaybackStatus() == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                bool isPlaying = wasPlayingAtTimelineSample;
 
                 if (request && !requestActive) commands.clear();
 
                 bool justConfirmed = false;
+                bool positionWasExplicitlySet = false;
                 int64_t publishedPosition = position;
                 if (requestActive && matchesTrack(request->title, request->artist, request->album, title, artist, album)) {
                     if (confirmedGeneration != request->generation) {
@@ -691,6 +707,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                         lastDuration = duration > 0 ? duration : request->durationMs;
                         endCandidateAt = {};
                         publishedPosition = request->startMs;
+                        positionWasExplicitlySet = true;
                         if (request->startMs > 0)
                             (void)session.TryChangePlaybackPositionAsync(request->startMs * 10000).get();
                         if (request->autoplay && !isPlaying)
@@ -771,8 +788,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                             (void)session.TrySkipPreviousAsync().get();
                             break;
                         case CommandType::Seek:
-                            if (session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get())
+                            if (session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get()) {
                                 publishedPosition = command.positionMs;
+                                positionWasExplicitlySet = true;
+                            }
                             break;
                         }
                     }
@@ -781,13 +800,19 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 }
 
                 if (requestActive && confirmedGeneration == request->generation) {
-                    positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                    const auto positionAnchorAt = std::chrono::steady_clock::now();
+                    if (!positionWasExplicitlySet && wasPlayingAtTimelineSample) {
+                        const auto sampleAge = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            positionAnchorAt - timelineSampleAt).count();
+                        publishedPosition += std::max<int64_t>(0, sampleAge);
+                    }
                     durationMs_.store(duration > 0 ? duration : request->durationMs, std::memory_order_relaxed);
                     {
                         std::lock_guard lock(mutex_);
-                        positionAt_ = std::chrono::steady_clock::now();
+                        positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                        positionAt_ = positionAnchorAt;
+                        playing_.store(isPlaying, std::memory_order_relaxed);
                     }
-                    playing_.store(isPlaying, std::memory_order_relaxed);
 
                     if (endedGeneration != request->generation) {
                         const int state = isPlaying ? static_cast<int>(audio::State::Playing)
@@ -802,7 +827,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     lastDuration = duration > 0 ? duration : request->durationMs;
                 } else {
                     // Never expose the previous Spotify song's timeline as the newly requested one.
-                    playing_.store(false, std::memory_order_relaxed);
+                    {
+                        std::lock_guard lock(mutex_);
+                        playing_.store(false, std::memory_order_relaxed);
+                    }
                     if (!requestActive) lastPublishedState_ = -1;
                 }
 
@@ -838,7 +866,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 pendingCommands = std::move(commands);
             }
 
-            playing_.store(false, std::memory_order_relaxed);
+            {
+                std::lock_guard lock(mutex_);
+                playing_.store(false, std::memory_order_relaxed);
+            }
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
                 confirmedGeneration != request->generation &&
                 now - request->openedAt > std::chrono::seconds(60) &&
