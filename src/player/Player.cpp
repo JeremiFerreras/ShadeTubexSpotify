@@ -54,8 +54,10 @@ bool validSpotifyTrackUri(std::string_view uri) {
 std::string normalizedTrackText(std::string_view value) {
     std::string out;
     out.reserve(value.size());
-    for (const unsigned char ch : value)
-        if (std::isalnum(ch)) out.push_back(static_cast<char>(std::tolower(ch)));
+    for (const unsigned char ch : value) {
+        if (ch >= 0x80) out.push_back(static_cast<char>(ch));
+        else if (std::isalnum(ch)) out.push_back(static_cast<char>(std::tolower(ch)));
+    }
     return out;
 }
 
@@ -718,7 +720,8 @@ void Player::seek(int64_t ms) {
 void Player::next() {
     if (filtered(Command::Next)) return;
     failStreak_ = 0;
-    if (current() && remote_ && !remote_->requiresStream() && playableFrom(pos_ + 1, 1) < 0) {
+    if (current() && remote_ && !remote_->requiresStream() && repeat_ == RepeatMode::Off &&
+        playableFrom(pos_ + 1, 1) < 0) {
         remote_->skipNext();
         return;
     }
@@ -1395,8 +1398,9 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
     if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
 
     int slot = -1;
-    // First follow a catalog item Spotify selected (including native Previous through history).
-    for (int i = 0; i < static_cast<int>(order_.size()); ++i) {
+    // Spotify Autoplay and the native Next button should move forward through the upcoming queue.
+    // Do not match an old item from the played history: recommendations can legitimately repeat songs.
+    for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
         if (sameRemoteTrack(items_[order_[i]], track)) {
             slot = i;
             break;

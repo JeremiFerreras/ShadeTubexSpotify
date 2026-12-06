@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
 #include <functional>
 #include <limits>
 #include <vector>
@@ -36,32 +37,42 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 std::string normalized(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    for (const unsigned char ch : text) {
-        if (std::isalnum(ch)) out.push_back(static_cast<char>(std::tolower(ch)));
+    std::wstring wide = toWide(std::string(text));
+    if (wide.empty()) return {};
+
+    const int length = static_cast<int>(wide.size());
+    const int mappedLength = LCMapStringEx(
+        LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, wide.data(), length,
+        nullptr, 0, nullptr, nullptr, 0);
+    if (mappedLength > 0) {
+        std::wstring mapped(static_cast<size_t>(mappedLength), L'\\0');
+        const int written = LCMapStringEx(
+            LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, wide.data(), length,
+            mapped.data(), mappedLength, nullptr, nullptr, 0);
+        if (written > 0) wide = std::move(mapped);
     }
-    return out;
+
+    std::wstring compact;
+    compact.reserve(wide.size());
+    for (const wchar_t ch : wide)
+        if (std::iswalnum(ch)) compact.push_back(ch);
+    return toUtf8(compact);
 }
 
 bool matchesTrack(std::string_view expectedTitle, std::string_view expectedArtist,
-                  const std::string& title, const std::string& artist) {
+                  std::string_view expectedAlbum, const std::string& title,
+                  const std::string& artist, const std::string& album) {
     const std::string expected = normalized(expectedTitle);
     const std::string actual = normalized(title);
-    if (expected.empty() || actual.empty()) return false;
-
-    const bool titleMatches = expected == actual ||
-                              (expected.size() >= 5 && actual.find(expected) != std::string::npos) ||
-                              (actual.size() >= 5 && expected.find(actual) != std::string::npos);
-    if (!titleMatches) return false;
+    if (expected.empty() || actual.empty() || expected != actual) return false;
 
     const std::string wantedArtist = normalized(expectedArtist);
     const std::string actualArtist = normalized(artist);
-    if (wantedArtist.empty()) return true;
-    if (actualArtist.empty()) return false;   // never confirm a title-only hit when the requested track has an artist
-    return wantedArtist == actualArtist ||
-           (actualArtist.size() >= 5 && wantedArtist.find(actualArtist) != std::string::npos) ||
-           (wantedArtist.size() >= 5 && actualArtist.find(wantedArtist) != std::string::npos);
+    if (!wantedArtist.empty() && (actualArtist.empty() || wantedArtist != actualArtist)) return false;
+
+    const std::string wantedAlbum = normalized(expectedAlbum);
+    const std::string actualAlbum = normalized(album);
+    return wantedAlbum.empty() || actualAlbum.empty() || wantedAlbum == actualAlbum;
 }
 
 bool spotifyAppId(const std::string& appId) {
@@ -255,9 +266,24 @@ SpotifyDesktopOutput::SpotifyDesktopOutput(float initialVolume) : volume_(std::c
 }
 
 SpotifyDesktopOutput::~SpotifyDesktopOutput() {
-    worker_.request_stop();
-    wake_.notify_all();
-    if (worker_.joinable()) worker_.join();
+    if (worker_.joinable()) {
+        // ShadeTube is the visible player. Pause the hidden Spotify session before leaving so
+        // closing ShadeTube does not leave audio running invisibly in the background.
+        {
+            std::lock_guard lock(mutex_);
+            shutdownRequested_ = true;
+            commands_.clear();
+            commands_.push_back({CommandType::Pause, 0});
+        }
+        wake_.notify_all();
+        {
+            std::unique_lock lock(mutex_);
+            shutdownCondition_.wait_for(lock, std::chrono::seconds(2), [this] { return shutdownComplete_; });
+        }
+        worker_.request_stop();
+        wake_.notify_all();
+        worker_.join();
+    }
 }
 
 void SpotifyDesktopOutput::setEvents(audio::EngineEvents events) {
@@ -343,7 +369,7 @@ void SpotifyDesktopOutput::emitError(uint64_t tag, const std::string& message) {
 void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog::Track& track, int64_t startMs, bool autoplay) {
     constexpr std::string_view prefix = "spotify:track:";
     const std::string& uri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
-    if (uri.rfind(prefix, 0) != 0 || uri.size() <= prefix.size()) {
+    if (uri.rfind(prefix, 0) != 0 || uri.size() != prefix.size() + 22) {
         emitError(source.tag, "Spotify Desktop output requires a Spotify track URI");
         return;
     }
@@ -363,6 +389,7 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
         request.uri = uri;
         request.title = track.name;
         request.artist = track.artistLine();
+        request.album = track.album.name;
         request.durationMs = std::max<int64_t>(0, track.durationMs);
         request.startMs = std::max<int64_t>(0, startMs);
         request.autoplay = autoplay;
@@ -480,6 +507,11 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
     } catch (const std::exception& e) {
         ST_LOG_ERROR("spotify-desktop", "COM initialization failed: {}", e.what());
+        {
+            std::lock_guard lock(mutex_);
+            shutdownComplete_ = true;
+        }
+        shutdownCondition_.notify_all();
         return;
     }
 
@@ -521,6 +553,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     while (!stop.stop_requested()) {
         std::deque<Command> freshCommands;
         std::optional<Request> request;
+        bool shuttingDown = false;
         {
             std::unique_lock lock(mutex_);
             const auto pollInterval = GetTickCount64() <
@@ -534,6 +567,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             freshCommands = std::move(commands_);
             commands_.clear();
             request = request_;
+            shuttingDown = shutdownRequested_;
             if (volumeDirty_) {
                 volumeDirty_ = false;
                 volumePending = true;
@@ -645,7 +679,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
 
                 bool justConfirmed = false;
                 int64_t publishedPosition = position;
-                if (requestActive && matchesTrack(request->title, request->artist, title, artist)) {
+                if (requestActive && matchesTrack(request->title, request->artist, request->album, title, artist, album)) {
                     if (confirmedGeneration != request->generation) {
                         confirmedGeneration = request->generation;
                         endedGeneration = 0;
@@ -686,8 +720,13 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                             duration, 0, std::numeric_limits<int>::max()));
                         observed.trackNumber = static_cast<int>(properties.TrackNumber());
                         observed.playable = false; // GSMTC supplies display metadata, not the Spotify track URI.
-                        emitTrackChanged(std::move(observed), request->tag);
+                        // Update the observed identity immediately. Without this, the same GSMTC
+                        // metadata is reported on every 250 ms poll and ShadeTube appends duplicates.
+                        lastMedia = key;
+                        lastPosition = position;
+                        lastDuration = duration > 0 ? duration : request->durationMs;
                         endCandidateAt = {};
+                        emitTrackChanged(std::move(observed), request->tag);
                     } else if (stoppedAtEnd && (reachedEnd || endCandidateAt != std::chrono::steady_clock::time_point{})) {
                         // Autoplay may publish its next item a little after the outgoing session
                         // reports Stopped. Wait briefly before allowing ShadeTube to advance.
@@ -709,7 +748,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     emitError(request->tag, "Spotify Desktop did not confirm the requested track within 60 seconds.");
                 }
 
-                const bool controlsReady = !requestActive || confirmedGeneration == request->generation;
+                const bool controlsReady = !requestActive || confirmedGeneration == request->generation || shuttingDown;
                 if (controlsReady) {
                     for (const auto& command : commands) {
                         switch (command.type) {
@@ -808,10 +847,24 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 nextVolumeApply = now + std::chrono::seconds(2);
             }
         }
+
+        if (shuttingDown) {
+            {
+                std::lock_guard lock(mutex_);
+                shutdownComplete_ = true;
+            }
+            shutdownCondition_.notify_all();
+            break;
+        }
     }
 
     manager = nullptr;
     winrt::uninit_apartment();
+    {
+        std::lock_guard lock(mutex_);
+        shutdownComplete_ = true;
+    }
+    shutdownCondition_.notify_all();
 }
 
 } // namespace st::app

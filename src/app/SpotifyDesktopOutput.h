@@ -67,6 +67,7 @@ private:
         std::string uri;
         std::string title;
         std::string artist;
+        std::string album;
         int64_t durationMs = 0;
         int64_t startMs = 0;
         bool autoplay = true;
@@ -83,6 +84,7 @@ private:
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
+    std::condition_variable shutdownCondition_;
     std::deque<Command> commands_;
     std::optional<Request> request_;
     audio::EngineEvents events_;
@@ -100,6 +102,8 @@ private:
     std::atomic<uint64_t> hideWindowsUntilMs_{0};
     std::chrono::steady_clock::time_point positionAt_{};
     bool volumeDirty_ = true;
+    bool shutdownRequested_ = false;
+    bool shutdownComplete_ = false;
     uint64_t nextGeneration_ = 0;
     std::atomic<int> lastPublishedState_{-1};
     std::atomic<bool> shuffleEnabled_{false};

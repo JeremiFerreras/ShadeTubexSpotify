@@ -262,6 +262,19 @@ void testRemoteOutputContract() {
     CHECK(std::abs(player.volume() - 0.37f) < 0.001f);
     CHECK(std::abs(st::Settings::get().volume - 0.37f) < 0.001f);
 
+    // Spotify changing to an item in the upcoming context is mirrored without reopening the same URI.
+    const Track upcomingProbe = spotifyTrack("spotify:track:6666666666666666666666", "Upcoming from Spotify");
+    player.enqueue({upcomingProbe});
+    drainUi();
+    Track upcomingMetadata = upcomingProbe;
+    upcomingMetadata.id = "spotify:external:upcoming";
+    upcomingMetadata.spotifyUri.clear();
+    const size_t beforeUpcomingMirror = output->opened.size();
+    output->reportTrackChanged(upcomingMetadata);
+    drainUi();
+    CHECK(player.current() && player.current()->id == upcomingProbe.id);
+    CHECK(output->opened.size() == beforeUpcomingMirror);
+
     // A natural end advances the app-owned queue and opens the next Spotify URI.
     output->finishCurrent();
     CHECK(st::Dispatcher::pump(std::chrono::milliseconds(500), [&] {
@@ -311,6 +324,35 @@ void testRemoteOutputContract() {
     player.next();
     drainUi();
     CHECK(output->skipNextCalls == 1);
+
+    // If Spotify repeats a previously played item, it must be displayed as an external selection
+    // rather than rewinding the visible queue to an earlier slot.
+    const Track historyOne = spotifyTrack("spotify:track:7777777777777777777777", "Previously played");
+    const Track historyTwo = spotifyTrack("spotify:track:8888888888888888888888", "Currently playing");
+    player.playContext({historyOne, historyTwo}, 0, {"autoplay-history", L"Autoplay history"});
+    drainUi();
+    player.next();
+    drainUi();
+    Track repeatedHistory = historyOne;
+    repeatedHistory.id = "spotify:external:repeated-history";
+    repeatedHistory.spotifyUri.clear();
+    const size_t beforeRepeatedHistory = output->opened.size();
+    output->reportTrackChanged(repeatedHistory);
+    drainUi();
+    CHECK(player.current() && player.current()->id == repeatedHistory.id);
+    CHECK(output->opened.size() == beforeRepeatedHistory);
+
+    // Repeat All belongs to ShadeTube's active context; don't skip into an unrelated Spotify queue.
+    player.playContext({historyOne}, 0, {"repeat-all", L"Repeat All"});
+    drainUi();
+    player.setRepeat(st::RepeatMode::All);
+    const size_t beforeRepeatAll = output->opened.size();
+    const int skipCallsBeforeRepeatAll = output->skipNextCalls;
+    player.next();
+    drainUi();
+    CHECK(output->opened.size() == beforeRepeatAll + 1);
+    CHECK(output->skipNextCalls == skipCallsBeforeRepeatAll);
+    player.setRepeat(st::RepeatMode::Off);
 
     int localLookups = 0;
     player.localFileFor = [&](const std::string&) {
