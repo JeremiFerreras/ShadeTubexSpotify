@@ -553,6 +553,10 @@ Sidebar::Sidebar() {
     local_ = nav(tr(L"Yerel dosyalar"), "music-note");
     radio_ = nav(tr(L"Radyo"), "radio");
     podcasts_ = nav(tr(L"Podcastler"), "podcast");
+#ifdef _WIN32
+    // The Windows Spotify Desktop output cannot play downloads, local files, internet radio or podcast episodes yet.
+    for (auto* unsupported : {downloads_, local_, radio_, podcasts_}) unsupported->setVisible(false);
+#endif
     releases_ = nav(tr(L"Yeni çıkanlar"), "sparkle");
     releases_->setVisible(false);
     stats_ = nav(tr(L"İstatistikler"), "stats");
@@ -590,7 +594,9 @@ Sidebar::Sidebar() {
              [] { promptNewPlaylist([](const std::string& id) { ctx().router->navigate({RouteKind::Playlist, id}); }); }},
             rulelists::createMenuItems()[0],   // "Kurallı liste"
             ui::MenuItem::sep()};
-        for (auto& m : transfer::importMenuItems()) items.push_back(std::move(m));   // file, YouTube, Deezer, Apple Music, TIDAL
+#ifndef _WIN32
+        for (auto& m : transfer::importMenuItems()) items.push_back(std::move(m));
+#endif
         items.push_back(rulelists::createMenuItems()[1]);   // a rule list's JSON
         ui::Menu::open(ctx().window, {br.x, br.bottom() + 6}, std::move(items));
     };
@@ -1162,6 +1168,11 @@ PlayerBar::PlayerBar()
         cast::showPicker(ctx().window, {br.x, br.y - 6});
     };
     castLabel_->setVisible(false);
+#ifdef _WIN32
+    // These controls require a local audio stream or synchronize Spotify sound with visual media.
+    cast_->setVisible(false);
+    castLabel_->setVisible(false);
+#endif
     for (auto* b : {shuffle_, prev_, next_, repeat_}) b->setIconSize(18);
     // Tooltips name the key of the action where there is one (commands::keyTip), as the menus do.
     shuffle_->setTooltip(commands::keyTip(tr(L"Karıştır"), "shuffle"));
@@ -1206,6 +1217,11 @@ PlayerBar::PlayerBar()
     viz_ = add<Button>(ButtonKind::Icon, L"", "visualizer");
     viz_->setTooltip(commands::keyTip(tr(L"Görselleştirici"), "visualizer"));
     viz_->onClick = [] { commands::run("visualizer"); };
+#ifdef _WIN32
+    // Neither video mode nor audio-reactive visualization is part of the Spotify Desktop target.
+    video_->setVisible(false);
+    viz_->setVisible(false);
+#endif
     sync();
 }
 
