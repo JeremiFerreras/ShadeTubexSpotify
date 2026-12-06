@@ -1542,6 +1542,17 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 }
                 ST_LOG_WARN("spotify-desktop", "Spotify session query failed: {}", e.what());
                 captureShouldRun = false;
+                if (!requestActive && passiveTag != 0) {
+                    // A transient GSMTC read failure must not leave ShadeTube frozen in Playing.
+                    // Clear the passive publish markers so the same track/state is replayed when
+                    // the session becomes readable again.
+                    {
+                        std::lock_guard lock(mutex_);
+                        playing_.store(false, std::memory_order_relaxed);
+                    }
+                    passiveMedia.clear();
+                    lastPublishedState_ = -1;
+                }
             }
         } else {
             appliedModesGeneration = 0;
@@ -1558,6 +1569,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
             {
                 std::lock_guard lock(mutex_);
                 playing_.store(false, std::memory_order_relaxed);
+            }
+            if (!requestActive && passiveTag != 0) {
+                // If Windows temporarily removes the Spotify session, force a fresh track/state
+                // notification when it reappears, even when it is the same song.
+                passiveMedia.clear();
+                lastPublishedState_ = -1;
             }
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
                 confirmedGeneration != request->generation &&
