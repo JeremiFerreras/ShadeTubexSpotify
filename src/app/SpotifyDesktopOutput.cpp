@@ -898,15 +898,20 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                 loggedCaptureFailure = false;
                 activeProcessId = processId;
                 std::vector<float> mono;
+                auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 while (!stop.stop_requested()) {
                     const DWORD wait = WaitForSingleObject(event, 100);
                     if (wait == WAIT_TIMEOUT) {
-                        // Spotify can be relaunched while ShadeTube stays open. Rebind to its new
-                        // process tree instead of keeping the old (silent) PID forever.
-                        const DWORD currentProcessId = spotifyProcessTreeRootId();
-                        if (currentProcessId != 0 && currentProcessId != activeProcessId) {
-                            hr = HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED);
-                            break;
+                        // Spotify can be relaunched while ShadeTube stays open. Check periodically
+                        // and rebind to its new process tree without enumerating sessions every 100 ms.
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now >= nextProcessCheck) {
+                            nextProcessCheck = now + std::chrono::seconds(2);
+                            const DWORD currentProcessId = spotifyProcessTreeRootId();
+                            if (currentProcessId != 0 && currentProcessId != activeProcessId) {
+                                hr = HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED);
+                                break;
+                            }
                         }
                         continue;
                     }
