@@ -311,7 +311,7 @@ private:
                 auto* row = c->add<SettingRow>(
                     tr(L"Spotify hesabı"),
                     i18n::format(tr(L"{} olarak bağlısın. Kitaplığın, çalma listelerin ve araman Spotify'dan gelir; "
-                                    L"sesler eşleşen YouTube kaydından çalar."),
+                                    L"seçtiğin parçalar doğrudan Spotify Desktop uygulamasında çalar."),
                                  {who}));
                 auto* out = row->control<Button>(120.f, ButtonKind::Secondary, tr(L"Çıkış yap"), "logout");
                 out->onClick = [] {
@@ -535,6 +535,7 @@ private:
 #endif
         buildShortcutRows(c, rebuilder());
 
+#ifndef _WIN32
         c = card("downloads", "download", tr(L"İndirme ve çevrimdışı"), tr(L"İndirme kalitesi, klasör, çevrimdışı senkron"));
         {
 #ifdef _WIN32
@@ -586,6 +587,7 @@ private:
         c = card("local", "folder", tr(L"Yerel müzik"), tr(L"Müzik klasörleri ve tarama"));
         buildLocalFilesSection(c, rebuilder());
         bpm::buildSettingsRows(c, rebuilder());   // Tempo (BPM) analizi (app/Bpm)
+#endif
 
         c = card("storage", "cache", tr(L"Kitaplık ve depolama"), tr(L"Kitaplık dosyası, önbellek, çökme raporları"));
         {
