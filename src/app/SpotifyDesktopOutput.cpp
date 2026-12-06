@@ -267,7 +267,7 @@ std::string mediaKey(const std::string& title, const std::string& artist, const 
 
 class ProcessLoopbackActivation final
     : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-                                          IActivateAudioInterfaceCompletionHandler> {
+                                          Microsoft::WRL::FtmBase, IActivateAudioInterfaceCompletionHandler> {
 public:
     HRESULT RuntimeClassInitialize() noexcept {
         event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -407,12 +407,13 @@ HRESULT activateSpotifyProcessLoopback(DWORD processId, ComPtr<IAudioClient>& cl
     activation.blob.cbSize = sizeof(params);
     activation.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
 
-    auto handler = Microsoft::WRL::Make<ProcessLoopbackActivation>();
-    if (!handler) return E_OUTOFMEMORY;
+    ComPtr<ProcessLoopbackActivation> handler;
+    HRESULT hr = Microsoft::WRL::MakeAndInitialize<ProcessLoopbackActivation>(&handler);
+    if (FAILED(hr) || !handler) return FAILED(hr) ? hr : E_OUTOFMEMORY;
 
     ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
-    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
-                                              &activation, handler.Get(), &operation);
+    hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+                                     &activation, handler.Get(), &operation);
     if (FAILED(hr)) return hr;
     return handler->wait(client);
 }
