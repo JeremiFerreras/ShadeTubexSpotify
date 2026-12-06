@@ -318,6 +318,19 @@ private:
     ComPtr<IAudioClient> audioClient_;
 };
 
+DWORD windowsBuildNumber() {
+    // GetVersionEx can be manifest-limited; RtlGetVersion reports the actual OS build.
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto getVersion = ntdll
+        ? reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"))
+        : nullptr;
+    if (!getVersion) return 0;
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof(version);
+    return getVersion(&version) == 0 ? version.dwBuildNumber : 0;
+}
+
 std::vector<DWORD> spotifyActiveRenderProcessTreeRoots() {
     struct ProcessInfo { DWORD parent = 0; };
     std::unordered_map<DWORD, ProcessInfo> processes;
@@ -798,6 +811,16 @@ void SpotifyDesktopOutput::setLoopbackCaptureActive(bool enabled) {
 }
 
 void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
+    const DWORD build = windowsBuildNumber();
+    // Microsoft documents process-loopback activation as requiring Windows build 20348 or later.
+    // Fail clearly instead of retrying an API the installed OS cannot provide.
+    if (build == 0 || build < 20348) {
+        ST_LOG_ERROR("visualizer", "Spotify process-loopback requires Windows build 20348 or later; "
+                                   "detected build {}. No system-wide audio fallback will be used.",
+                     build);
+        return;
+    }
+
     const HRESULT comResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(comResult) && comResult != RPC_E_CHANGED_MODE) {
         ST_LOG_WARN("visualizer", "Process-loopback COM initialization failed: 0x{:08X}",
