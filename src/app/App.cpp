@@ -13,7 +13,6 @@
 #include "app/CommandPalette.h"
 #include "app/Commands.h"
 #include "app/Display.h"
-#include "app/InternetRadio.h"
 #include "app/JamInvite.h"
 #include "app/LinkOpener.h"
 #include "app/LyricsService.h"
@@ -977,7 +976,7 @@ void App::wirePlayer() {
         syncTray();
         // A radio station is no song: it stays out of the play history (the Radyo page keeps its own recently played)
         // and is never scrobbled (hours of a station would count as one play of "the station by its country").
-        const bool station = radio::isStationId(t.id);
+        const bool station = catalog::isRadioId(t.id);
         // A podcast episode is no song either: not in the play history, never scrobbled.
         const bool episode = catalog::isPodcastId(t.id);
         // Private sessions do not enter local history or external scrobbling.
