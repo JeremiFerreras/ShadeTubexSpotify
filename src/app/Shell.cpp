@@ -654,15 +654,15 @@ void Sidebar::refresh() {
             const std::string id = p.id;
             const std::wstring name = toWide(p.name);
             const bool editable = !liked && p.editable, owned = p.owned;
-            const sync::Target offline{liked ? sync::Kind::Liked : sync::Kind::Playlist, id, p.name, p.images};
-            b->onContext = [id, name, liked, editable, owned, offline](const ui::MouseEvent& e) {
+
+            b->onContext = [id, name, liked, editable, owned](const ui::MouseEvent& e) {
                 const Route r = liked ? Route{RouteKind::Liked} : Route{RouteKind::Playlist, id};
                 Route rp = r;
                 rp.id += "#play";
                 std::vector<ui::MenuItem> items{
                     {tr(L"Aç"), "arrow-up-right", L"", [r] { ctx().router->navigate(r); }},
                     {tr(L"Çal"), "play", L"", [rp] { ctx().router->navigate(rp); }},
-                    sync::menuItem(offline),
+
                     transfer::exportMenuItem(liked ? transfer::What::Liked : transfer::What::Playlist, id, toUtf8(name))};
                 // Editable Spotify playlists (owned or collaborative): details (owner only) / delete (unfollow).
                 if (editable) {
@@ -689,8 +689,8 @@ void Sidebar::refresh() {
             ui::Menu::open(ctx().window, e.windowPos,
                            {{tr(L"Aç"), "arrow-up-right", L"", [] { ctx().router->navigate({RouteKind::Liked}); }},
                             {tr(L"Çal"), "play", L"", [] { ctx().router->navigate({RouteKind::Liked, "#play"}); }},
-                            sync::menuItem(sync::likedTarget()),
-                            transfer::exportMenuItem(transfer::What::Liked, sync::kLocalLikedId,
+
+                            transfer::exportMenuItem(transfer::What::Liked, "liked",
                                                      toUtf8(tr(L"Beğenilen Şarkılar")))});
         };
         for (const auto& p : lib.playlists()) {
@@ -698,8 +698,8 @@ void Sidebar::refresh() {
             b->setArt(p.images, false);
             const std::string id = p.id;
             const std::wstring name = toWide(p.name);
-            const sync::Target offline{sync::Kind::Playlist, id, p.name, p.images};
-            b->onContext = [id, name, offline](const ui::MouseEvent& e) {
+
+            b->onContext = [id, name](const ui::MouseEvent& e) {
                 // The Spotify playlists' menu: a destructive "Sil" through the shared confirmation (it also leaves the
                 // playlist's page when that is open).
                 ui::MenuItem del{tr(L"Sil"), "trash", L"", [id, name] { confirmDeletePlaylist(id, name); }};
@@ -707,8 +707,8 @@ void Sidebar::refresh() {
                 ui::Menu::open(ctx().window, e.windowPos,
                                {{tr(L"Aç"), "arrow-up-right", L"", [id] { ctx().router->navigate({RouteKind::Playlist, id}); }},
                                 {tr(L"Çal"), "play", L"", [id] { ctx().router->navigate({RouteKind::Playlist, id + "#play"}); }},
-                                sync::menuItem(offline),
-                                transfer::exportMenuItem(transfer::What::Playlist, id, offline.name),
+
+                                transfer::exportMenuItem(transfer::What::Playlist, id, toUtf8(name)),
                                 ui::MenuItem::sep(),
                                 {tr(L"Ayrıntıları düzenle"), "edit", L"", [id] {
                                      if (const auto* pl = ctx().library.playlist(id))
