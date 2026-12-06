@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -49,47 +48,12 @@ int integer(const json& j, const char* key, int def = 0) {
     return v.is_number_integer() ? v.get<int>() : def;
 }
 
-std::string normalizeRecordingField(std::string_view value) {
-    std::string out;
-    out.reserve(value.size());
-    for (const unsigned char c : value) {
-        // Preserve UTF-8 bytes as-is, while case-folding and dropping ASCII punctuation/spacing.
-        if (c >= 0x80) out.push_back(static_cast<char>(c));
-        else if (std::isalnum(c)) out.push_back(static_cast<char>(std::tolower(c)));
-    }
-    return out;
-}
-
 bool validSpotifyTrackUri(std::string_view uri) {
     constexpr std::string_view prefix = "spotify:track:";
     if (uri.size() != prefix.size() + 22 || uri.substr(0, prefix.size()) != prefix) return false;
     for (const unsigned char c : uri.substr(prefix.size()))
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) return false;
     return true;
-}
-
-bool validYtmVideoId(std::string_view id) {
-    if (id.size() != 11) return false;
-    for (const unsigned char c : id)
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_'))
-            return false;
-    return true;
-}
-
-std::vector<std::string> recordingVersionMarkers(const Track& track) {
-    const std::string fields = normalizeRecordingField(track.name + " " + track.album.name);
-    static constexpr std::string_view markers[] = {
-        "live", "remaster", "remix", "acoustic", "instrumental", "karaoke", "demo", "radio edit",
-        "extended", "sped up", "slowed", "nightcore", "re-recorded", "re recorded", "clean", "explicit",
-        "cover", "tribute"};
-    std::vector<std::string> found;
-    for (const auto marker : markers) {
-        const std::string normalized = normalizeRecordingField(marker);
-        if (fields.find(normalized) != std::string::npos) found.push_back(normalized);
-    }
-    std::sort(found.begin(), found.end());
-    found.erase(std::unique(found.begin(), found.end()), found.end());
-    return found;
 }
 
 std::vector<Image> imagesFrom(const json& sources) {
@@ -1189,48 +1153,6 @@ SearchBatch Api::searchMore(SearchKind kind, const std::string& q, int offset, i
     SearchBatch b = parseSearchBatch(kind, query(searchOperation(kind), vars, ct));
     if (b.nextOffset >= 0 && b.nextOffset <= offset) b.nextOffset = -1;   // never page in place
     return b;
-}
-
-bool Api::isStrongRecordingMatch(const Track& source, const Track& candidate) {
-    if (source.id != "yt:" + source.videoId || !validYtmVideoId(source.videoId) || !source.playable ||
-        source.name.empty() || source.artists.empty() || source.durationMs <= 0 || !candidate.playable ||
-        candidate.durationMs <= 0 || !validSpotifyTrackUri(candidate.id))
-        return false;
-
-    if (normalizeRecordingField(source.name) != normalizeRecordingField(candidate.name)) return false;
-    if (source.artists.size() != candidate.artists.size()) return false;
-    for (size_t i = 0; i < source.artists.size(); ++i) {
-        const std::string left = normalizeRecordingField(source.artists[i].name);
-        const std::string right = normalizeRecordingField(candidate.artists[i].name);
-        if (left.empty() || left != right) return false;
-    }
-
-    // YT Music durations are rounded to whole seconds; allow at most 1.5 s of source rounding/drift.
-    const int64_t delta = source.durationMs >= candidate.durationMs
-        ? static_cast<int64_t>(source.durationMs) - candidate.durationMs
-        : static_cast<int64_t>(candidate.durationMs) - source.durationMs;
-    if (delta > 1500) return false;
-
-    // Catch cases where one catalog hides an edition qualifier in the album title instead of the track title.
-    return recordingVersionMarkers(source) == recordingVersionMarkers(candidate);
-}
-
-std::string Api::selectUniqueYtmMatch(const Track& source, const SearchBatch& page) {
-    // The page is not a complete candidate set when another page exists, so it cannot prove uniqueness.
-    if (page.hasMore()) return {};
-    std::unordered_set<std::string> matches;
-    for (const auto& candidate : page.results.tracks)
-        if (isStrongRecordingMatch(source, candidate)) matches.insert(candidate.id);
-    return matches.size() == 1 ? *matches.begin() : std::string();
-}
-
-std::string Api::resolveYtmTrack(const Track& source, const CT& ct) {
-    if (!hasCredentials() || source.id != "yt:" + source.videoId || !validYtmVideoId(source.videoId)) return {};
-    const std::string queryText = source.name + " " + source.artistLine();
-    if (source.name.empty() || source.artists.empty() || source.durationMs <= 0) return {};
-
-    const SearchBatch page = searchMore(SearchKind::Tracks, queryText, 0, 30, ct);
-    return selectUniqueYtmMatch(source, page);
 }
 
 // ---- Podcasts (shows) --------------------------------------------------------------------------------------------
