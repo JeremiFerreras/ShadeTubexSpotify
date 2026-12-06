@@ -622,7 +622,11 @@ int64_t SpotifyDesktopOutput::durationMs() const {
 
 bool SpotifyDesktopOutput::waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info) const {
     if (!samples || count <= 0) return false;
-    if (!visualizerCaptureEnabled_.load(std::memory_order_acquire) || !playing_.load(std::memory_order_acquire)) {
+    const int64_t lastSampleMs = visualizerLastSampleMs_.load(std::memory_order_acquire);
+    const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (!visualizerCaptureEnabled_.load(std::memory_order_acquire) ||
+        !playing_.load(std::memory_order_acquire) || lastSampleMs == 0 || nowMs - lastSampleMs > 250) {
         std::fill(samples, samples + count, 0.f);
         if (info) *info = {visualizerSpectrum_.sampleRate(), 0};
         return false;
@@ -640,6 +644,7 @@ void SpotifyDesktopOutput::setLoopbackCaptureActive(bool enabled) {
     if (wasEnabled == enabled) return;
 
     if (enabled) {
+        visualizerLastSampleMs_.store(0, std::memory_order_release);
         if (visualizerCaptureWorker_.joinable()) visualizerCaptureWorker_.join();
         visualizerCaptureWorker_ = std::jthread([this](std::stop_token stop) { captureVisualizerAudio(stop); });
     } else if (visualizerCaptureWorker_.joinable()) {
@@ -721,6 +726,10 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                         visualizerSpectrum_.push(mono.data(), mono.size(), 1);
                     } else {
                         hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+                    }
+                    if (SUCCEEDED(hr) && frames > 0) {
+                        visualizerLastSampleMs_.store(std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_release);
                     }
                     const HRESULT releaseResult = capture->ReleaseBuffer(frames);
                     if (FAILED(hr) || FAILED(releaseResult)) {
