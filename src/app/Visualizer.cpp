@@ -785,6 +785,10 @@ void Visualizer::paint(Canvas& c) {
             if (!motion_) win->invalidateAfter(kReducedFrameMs);
             else if (every == 1) ui::frame::requestNext();
             else ui::frame::requestNextEvery(every);   // presented with that sync interval: evenly paced
+        } else if (p && p->usesRemoteOutput()) {
+            // A remote output may resume after the analyzer has settled; keep a cheap 10 Hz
+            // poll so the visualizer notices new loopback samples without continuous idle repainting.
+            win->invalidateAfter(kReducedFrameMs);
         } else if (drift > 0) {
             win->invalidateAfter(drift);
         }
