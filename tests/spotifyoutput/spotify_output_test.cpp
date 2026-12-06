@@ -117,6 +117,16 @@ public:
     }
     bool acceptsWebm() const override { return false; }
     bool requiresStream() const override { return false; }
+    bool waveform(float* samples, int count, st::audio::AudioEngine::WaveInfo* info = nullptr) const override {
+        if (!waveformAvailable || !samples || count <= 0) {
+            if (samples && count > 0) std::fill(samples, samples + count, 0.f);
+            if (info) *info = {};
+            return false;
+        }
+        std::fill(samples, samples + count, waveformValue);
+        if (info) *info = {48000, waveformPosition};
+        return true;
+    }
 
     void finishCurrent() {
         const uint64_t finished = tag_;
@@ -146,6 +156,9 @@ public:
     int skipPreviousCalls = 0;
     bool shuffleEnabled = false;
     int repeatMode = 0;
+    bool waveformAvailable = false;
+    float waveformValue = 0.25f;
+    uint64_t waveformPosition = 4096;
     std::vector<std::string> addedToSpotifyQueue;
 
 private:
@@ -190,6 +203,18 @@ void testRemoteOutputContract() {
     CHECK(!player.usesRemoteOutput());
     player.setRemoteOutput(output, false);
     CHECK(player.usesRemoteOutput());
+
+    // The visualizer must receive a remote backend's samples instead of assuming the local engine owns the audio.
+    float remoteWave[8]{};
+    st::audio::AudioEngine::WaveInfo remoteWaveInfo{};
+    output->waveformAvailable = true;
+    output->waveformPosition = 12345;
+    CHECK(player.waveform(remoteWave, 8, &remoteWaveInfo));
+    CHECK(std::abs(remoteWave[0] - 0.25f) < 0.0001f);
+    CHECK(remoteWaveInfo.rate == 48000 && remoteWaveInfo.position == 12345);
+    output->waveformAvailable = false;
+    CHECK(!player.waveform(remoteWave, 8, &remoteWaveInfo));
+
     player.pause(); // Empty ShadeTube state must not pause an unrelated remote session.
     CHECK(output->pauseCalls == 0);
     output->reportPlaybackModes(true, 2);
