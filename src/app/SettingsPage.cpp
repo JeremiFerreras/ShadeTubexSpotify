@@ -6,7 +6,6 @@
 #include "app/PageWidgets.h"
 #include "app/Pages.h"
 #include "app/Scrobbler.h"
-#include "app/YtmHistory.h"
 #include "app/SettingsCards.h"
 #include "app/SettingsWidgets.h"
 #ifndef _WIN32
@@ -22,13 +21,14 @@
 #include "core/Utf.h"
 #include "gfx/ImageCache.h"
 #include "gfx/Theme.h"
+#ifndef _WIN32
 #include "player/AudioCache.h"
+#endif
 #include "spotify/Session.h"
 #include "ui/Controls.h"
 #include "ui/Popups.h"
 #include "ui/TextBox.h"
 #include "ui/Window.h"
-#include "ytmusic/YtMusic.h"
 
 #ifdef _WIN32
 #include <shellapi.h>
@@ -51,11 +51,13 @@ std::unique_ptr<Page> makeCollectionPage(RouteKind kind, const std::string& id);
 std::unique_ptr<Page> makeSearchPage(const std::string& q);
 std::unique_ptr<Page> makeLibraryPage(const std::string& id);
 std::unique_ptr<Page> makeArtistPage(const std::string& id);
+#ifndef _WIN32
 std::unique_ptr<Page> makeDownloadsPage();
-std::unique_ptr<Page> makeStatsPage();
 std::unique_ptr<Page> makeLocalFilesPage(const std::string& id);
 std::unique_ptr<Page> makeRadioPage(const std::string& id);
 std::unique_ptr<Page> makePodcastsPage(const std::string& id);
+#endif
+std::unique_ptr<Page> makeStatsPage();
 std::unique_ptr<Page> makeSmartListPage(const std::string& id);
 std::unique_ptr<Page> makeProfilePage(const std::string& id);
 
@@ -163,13 +165,6 @@ public:
         // The page takes over the Scrobbler's single change slot while it is alive (connect / disconnect).
         if (auto* sc = ctx().scrobbler)
             sc->onChanged = [this, ref = life_.ref()] {
-                Dispatcher::post([this, ref] {
-                    if (!ref.expired()) build();
-                });
-            };
-        // ... and the YouTube Music history's (connected, refused, a play added).
-        if (auto* yh = ctx().ytmHistory)
-            yh->onChanged = [this, ref = life_.ref()] {
                 Dispatcher::post([this, ref] {
                     if (!ref.expired()) build();
                 });
@@ -320,7 +315,7 @@ private:
                 auto* row = c->add<SettingRow>(
                     tr(L"Spotify hesabı"),
                     i18n::format(tr(L"{} olarak bağlısın. Kitaplığın, çalma listelerin ve araman Spotify'dan gelir; "
-                                    L"sesler eşleşen YouTube kaydından çalar."),
+                                    L"seçtiğin parçalar doğrudan Spotify Desktop uygulamasında çalar."),
                                  {who}));
                 auto* out = row->control<Button>(120.f, ButtonKind::Secondary, tr(L"Çıkış yap"), "logout");
                 out->onClick = [] {
@@ -362,49 +357,20 @@ private:
             }
             // The other accounts on this PC (Geç / Çıkış yap) and "Hesap ekle" (app/Accounts).
             accounts::buildSettingsRows(c, rebuilder());
-            // The open catalog: what search, albums, artists and Home read while no Spotify account is connected.
-            auto* row = c->add<SettingRow>(
-                tr(L"Spotify olmadan katalog"),
-                tr(L"Spotify'a bağlı değilken arama, albümler, sanatçılar ve Ana Sayfa buradan gelir. YouTube Music: "
-                   L"şarkılar tam o kayıttan çalar, çalma listeleri ve radyo da var. MusicBrainz: açık müzik veritabanı."));
-            auto* seg = row->control<Segmented>(260.f, std::vector<std::wstring>{L"YouTube Music", L"MusicBrainz"},
-                                                s.openCatalog == "ytmusic" ? 0 : 1);
-            seg->onChange = [](int i) {
-                Settings::get().openCatalog = i == 0 ? "ytmusic" : "musicbrainz";
-                Settings::get().markDirty();
-                source::applyOpenCatalog();
-            };
         }
 
-        c = card("connections", "link", tr(L"Bağlantılar"), tr(L"Last.fm ve ListenBrainz scrobble, YouTube Music geçmişi, Discord durumu, proxy"));
+        c = card("connections", "link", tr(L"Bağlantılar"), tr(L"Last.fm ve ListenBrainz scrobble, Discord durumu, proxy"));
         buildConnections(c);
         buildPrivateSessionRows(c, rebuilder());   // Gizli oturum: when it ends (app/PrivateSessionUi.cpp)
         buildArtistEventsRows(c, rebuilder());   // concerts and upcoming releases (app/ArtistEventsUi)
 
-        c = card("playback", "play", tr(L"Oynatma"), tr(L"Ses kalitesi, sonsuz çalma, yedek kaynak"));
+        c = card("playback", "play", tr(L"Oynatma"), tr(L"Spotify Desktop ve çalma sırası"));
         {
-            auto* row = c->add<SettingRow>(tr(L"Ses kalitesi"), tr(L"Yüksek: en yüksek bit hızı (Opus 160 / AAC 128). "
-                                                                   L"Veri tasarrufu: en fazla 128 kbps AAC."));
-            auto* seg = row->control<Segmented>(220.f, std::vector<std::wstring>{tr(L"Yüksek"), tr(L"Veri tasarrufu")},
-                                                s.quality == AudioQuality::High ? 0 : 1);
-            seg->onChange = [](int i) {
-                Settings::get().quality = i == 0 ? AudioQuality::High : AudioQuality::Normal;
-                Settings::get().markDirty();
-            };
-            toggle(c, tr(L"Sonraki şarkıyı önceden hazırla"),
-                   tr(L"Parça bitmeden 25 saniye önce sıradaki şarkı YouTube'da bulunur ve arabelleğe alınır: "
-                      L"kesintisiz geçiş."),
-                   s.preloadNext, [](bool v) { Settings::get().preloadNext = v; });
-            toggle(c, tr(L"Müzik dışı bölümleri atla"),
-                   tr(L"SponsorBlock topluluk verisiyle müzik videolarındaki konuşma, sponsor ve tanıtım bölümleri "
-                      L"çalarken otomatik atlanır, MP3 indirmelerde ise dosyadan kesilir. Hangi videoyu dinlediğin "
-                      L"sunucuya gönderilmez."),
-                   s.sponsorBlockEnabled, [](bool v) { Settings::get().sponsorBlockEnabled = v; });
+#ifndef _WIN32
             buildEndlessPlaybackRows(c, rebuilder());
-            buildSmartShuffleRows(c, rebuilder());
-            buildAltSourceRows(c, rebuilder());
-            buildPreviewRows(c, rebuilder());
             buildVideoRows(c, rebuilder());
+#endif
+            buildSmartShuffleRows(c, rebuilder());
             buildAudioFocusRows(c, rebuilder());   // headphones / Bluetooth gone, calls (app/AudioFocusUi.cpp)
         }
 
@@ -420,9 +386,11 @@ private:
             buildLyricsSourceRows(c, rebuilder());
         }
 
-        // Equalizer, crossfade, output device.
+#ifndef _WIN32
+        // Equalizer, crossfade, output device: only applies to ShadeTube's own audio engine.
         c = card("audio", "sliders", tr(L"Ses"), tr(L"Ses dengeleme, şarkı geçişi, ekolayzer, çıkış aygıtı"));
         buildAudioRows(c, rebuilder());
+#endif
 
 #ifdef _WIN32
         c = card("appearance", "palette", tr(L"Görünüm"),
@@ -575,6 +543,7 @@ private:
 #endif
         buildShortcutRows(c, rebuilder());
 
+#ifndef _WIN32
         c = card("downloads", "download", tr(L"İndirme ve çevrimdışı"), tr(L"İndirme kalitesi, klasör, çevrimdışı senkron"));
         {
 #ifdef _WIN32
@@ -626,6 +595,7 @@ private:
         c = card("local", "folder", tr(L"Yerel müzik"), tr(L"Müzik klasörleri ve tarama"));
         buildLocalFilesSection(c, rebuilder());
         bpm::buildSettingsRows(c, rebuilder());   // Tempo (BPM) analizi (app/Bpm)
+#endif
 
         c = card("storage", "cache", tr(L"Kitaplık ve depolama"), tr(L"Kitaplık dosyası, önbellek, çökme raporları"));
         {
@@ -643,7 +613,7 @@ private:
             open->onClick = [] { openPath(paths::appData().wstring()); };
 
             const auto images = folderSize(paths::imageCacheDir());
-            const auto catalogCache = folderSize(paths::cacheDir() / L"mb") + ytm::diskCacheBytes();   // + YouTube Music's pages
+            const auto catalogCache = folderSize(paths::cacheDir() / L"mb");
             const auto memory = gfx::ImageCache::get().memoryBytes();
             // Three sizes: "Kapaklar 12,3 MB, katalog 1,5 MB. Bellekte 30,1 MB görsel." (disk: covers, catalog; RAM)
             auto* row2 = c->add<SettingRow>(tr(L"Önbellek"),
@@ -671,14 +641,14 @@ private:
                 std::error_code ec;
                 for (const auto& e : std::filesystem::directory_iterator(paths::imageCacheDir(), ec)) std::filesystem::remove(e.path(), ec);
                 gfx::ImageCache::get().clear();
-                ytm::clearDiskCache();   // YouTube Music's saved pages go with the covers
-                ytm::clearCache();
                 toast(tr(L"Görsel önbelleği temizlendi"));
                 Dispatcher::post([this, ref = life_.ref()] {
                     if (!ref.expired()) build();
                 });
             };
+#ifndef _WIN32
             buildSongCacheRows(c);
+#endif
         }
 
         c = card("remote", "wifi", tr(L"Telefondan kumanda"), tr(L"Aynı ağdaki telefonundan ShadeTube'u yönet"));
@@ -702,6 +672,7 @@ private:
         contentReady();
     }
 
+#ifndef _WIN32
     // Song cache (player/AudioCache): its size limit, what it holds and "Temizle". File work runs on a worker; the page
     // is built again once it is done.
     void buildSongCacheRows(ui::Column* c) {
@@ -743,6 +714,7 @@ private:
             });
         };
     }
+#endif
 
     // ---- Cards --------------------------------------------------------------------------------------------------
 
@@ -940,8 +912,6 @@ private:
             }
         }
 
-        buildYtmHistoryRows(c, rebuilder());   // the YouTube Music history (app/YtmHistoryUi.cpp)
-
         settingsSubheading(c, L"Discord");
         toggle(c, tr(L"Discord'da göster"),
                tr(L"Çalan şarkı Discord profilinde \"dinliyor\" olarak görünür. Discord kapalıysa hiçbir şey "
@@ -1109,12 +1079,16 @@ std::unique_ptr<Page> createPage(const Route& route) {
     case RouteKind::Playlist: return makeCollectionPage(RouteKind::Playlist, route.id);
     case RouteKind::Album: return makeCollectionPage(RouteKind::Album, route.id);
     case RouteKind::Artist: return makeArtistPage(route.id);
+#ifndef _WIN32
     case RouteKind::Downloads: return makeDownloadsPage();
+#endif
     case RouteKind::Settings: return std::make_unique<SettingsPage>(route.id);
     case RouteKind::Stats: return makeStatsPage();
+#ifndef _WIN32
     case RouteKind::LocalFiles: return makeLocalFilesPage(route.id);
     case RouteKind::Radio: return makeRadioPage(route.id);
     case RouteKind::Podcasts: return makePodcastsPage(route.id);
+#endif
     case RouteKind::SmartList: return makeSmartListPage(route.id);
     case RouteKind::NewReleases: return makeNewReleasesPage();
     case RouteKind::Profile: return makeProfilePage(route.id);

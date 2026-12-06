@@ -6,8 +6,6 @@
 #include "app/NetworkWatch.h"
 #include "app/Router.h"
 #include "app/Scrobbler.h"
-#include "app/YtmHistory.h"
-#include "app/SponsorBlock.h"
 #include "app/Tray.h"
 #include "app/WinShell.h"
 #include "ui/Widget.h"
@@ -27,12 +25,15 @@ class Router;
 class Smtc;
 
 struct LaunchOptions {
-    bool preview = false;          // --preview: open the shell without a Spotify session (UI checks)
+    bool preview = false;          // --preview: open the shell without launching playback (dev check)
     bool login = false;            // --login: open the Spotify WebView2 login window immediately (dev check)
-    std::string previewPlay;       // --play "Artist - Title": resolve + play through the real pipeline
+#ifndef _WIN32
     std::string download;          // --download "Artist - Title": queue a real download (dev check)
+#endif
     std::wstring openLink;         // --open-link <url>: open a pasted link after startup (app/LinkOpener, dev check)
+#ifndef _WIN32
     std::string playEpisode;       // --play-episode <feed URL>[#n][@sec]: podcast episode n (0 = newest), seek to sec
+#endif
     int screenshotAfterMs = 0;     // --screenshot <ms> <file.png>: capture the window and exit
     std::wstring screenshotPath;
     std::string route;             // --route search|library|settings|nowplaying
@@ -86,7 +87,6 @@ private:
     void wirePlayer();
     void wireSession();
     void startLogin();
-    void reportYtmHistory(const ScrobbleTrack& t);   // Scrobbler::onListened -> app/YtmHistory
     void onAccountSwitched();    // the active Spotify account changed (app/Accounts)
     void spotifyExpired(const std::string& accountId);   // Spotify refused the account's cookie: "Tekrar bağlan" prompt
     void syncAccent(const catalog::Track& t);
@@ -95,8 +95,6 @@ private:
     void captureScreenshot();
     void syncSmtc();             // player state -> Windows media flyout / lock screen
     void syncDiscord();          // player state -> Discord Rich Presence
-    void sponsorTick();          // SponsorBlock: skip marked segments of the playing video
-    bool sponsorActive() const;
     // Mini player / tray / window lifecycle.
     void openMini();             // shows the mini player and hides the main window
     void closeMini();            // "Büyüt" / close: back to the full window
@@ -112,8 +110,7 @@ private:
     void logMemory();            // SHADETUBE_MEMLOG=1: where the memory is, every housekeeping tick
     void syncTray();             // tooltip = "ShadeTube" + current track
     void syncThumbBar();         // player state -> taskbar thumbnail buttons + progress
-    // The window icons and the tray icon in the accent (Theme::requestedAccent; none = the logo's own color): when it
-    // changed, at most every 400 ms (skipping songs fast). Every loop pass; returns when it wants to run again.
+    // App/window/tray icon identity is fixed to the logo color; album-art accents only affect the UI.
     double syncAccentIcons();
     void runCommand(winshell::Command c);   // thumbnail button / jump-list task / --command
     void postCommand(winshell::Command c);  // runCommand() outside the current window message
@@ -122,10 +119,11 @@ private:
     void reportDamagedFiles();   // core/SafeFile found a damaged user file: one toast (housekeeping)
 
     LaunchOptions options_;
+#ifndef _WIN32
     std::unique_ptr<youtube::MatchService> matcher_;
     std::unique_ptr<player::AudioCache> audioCache_;   // outlives player_ (its download threads store into it)
+#endif
     std::unique_ptr<player::Player> player_;
-    SponsorBlock sponsor_;               // UI thread; follows player_->currentMatch()
     std::unique_ptr<spotify::Session> session_;
     std::unique_ptr<NetworkWatch> netWatch_;   // the network coming back: the session's waiting retry goes at once
     std::unique_ptr<ui::Window> window_;
@@ -133,7 +131,6 @@ private:
     std::unique_ptr<Smtc> smtc_;         // Windows media flyout / lock screen / media keys
     bool mediaHotkeys_ = false;          // RegisterHotKey fallback, only when SMTC is unavailable
     std::unique_ptr<Scrobbler> scrobbler_;
-    std::unique_ptr<YtmHistory> ytmHistory_;   // after scrobbler_: its onListened reports here
     std::unique_ptr<DiscordRpc> discord_;
     std::unique_ptr<MiniPlayer> mini_;   // only while the mini player is open
     std::unique_ptr<Tray> tray_;         // notification-area icon, for the whole app lifetime
@@ -141,8 +138,7 @@ private:
     std::unique_ptr<winshell::ThumbBar> thumbBar_;   // Önceki / Oynat / Sonraki under the taskbar thumbnail
     std::unique_ptr<winshell::WindowIcon> windowIcon_;   // the main window's icon in the accent
 #endif
-    uint32_t iconRgb_ = winshell::kLogoAccent;   // the icons' color (syncAccentIcons)
-    double iconsAt_ = -1e9;                      // when they last changed
+    uint32_t iconRgb_ = winshell::kLogoAccent;   // fixed brand color for app/window/tray icons
     double playErrorAt_ = -1;            // when the player last went to Status::Error (red taskbar progress)
     UINT activateMsg_ = 0;               // kActivateMessage
     UINT commandMsg_ = 0;                // winshell::kCommandMessage (a jump-list task of a second launch)

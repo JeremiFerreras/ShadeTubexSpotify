@@ -3,20 +3,27 @@
 #include "app/Accounts.h"
 #include "app/Blacklist.h"
 #include "app/Snooze.h"
+#ifndef _WIN32
 #include "app/Casting.h"
+#endif
 #include "app/Commands.h"
 #include "app/ConnectScreen.h"
 #include "app/ContentFilter.h"
+#ifndef _WIN32
 #include "app/DownloadSync.h"
+#endif
 #include "app/DroppedFiles.h"
-#include "app/InternetRadio.h"
 #include "app/LyricsFullscreen.h"
 #include "app/NowPlaying.h"
 #include "app/PlaylistTransfer.h"
 #include "app/PrivateSessionUi.h"
 #include "app/RuleListsPage.h"
+#ifndef _WIN32
 #include "app/PodcastExtras.h"
+#endif
+#ifndef _WIN32
 #include "app/PodcastUi.h"
+#endif
 #include "app/SmartReorder.h"
 #include "app/QueueSwitcher.h"
 #include "app/SmartShuffle.h"
@@ -24,7 +31,9 @@
 #include "app/Social.h"
 #include "app/Source.h"
 #include "app/Together.h"
+#ifndef _WIN32
 #include "app/VideoMode.h"
+#endif
 #include "app/WinShell.h"
 #include "catalog/TrackKind.h"
 #include "core/I18n.h"
@@ -154,13 +163,14 @@ void TitleBar::paint(Canvas& c) {
         const float lx = std::max(lead + 108.f, collapse_->rect().right() + 16);
         const float lw = std::max(0.f, std::min(500.f, r.w - captionWidth() - 16 - lx));
         c.text(label, type::monoLabel, {r.x + lx, r.y, lw, r.h}, col.fgTertiary, gfx::TextAlign::Leading, gfx::VAlign::Center);
-        // Cast to device: "· SALON TV" after it in the accent while a device plays.
+#ifndef _WIN32
         if (cast::active()) {
             const float used = std::ceil(gfx::Text(label, type::monoLabel).measure().w);
             if (used + 60 < lw)
                 c.text(L" · " + toUpperTr(cast::pillLabel()), type::monoLabel, {r.x + lx + used, r.y, lw - used, r.h}, accent().base,
                        gfx::TextAlign::Leading, gfx::VAlign::Center);
         }
+#endif
     }
     if (!ctx().window || !ctx().window->isActive()) c.fillRect(r, col.bgBase.withAlpha(0.0f));
     paintChildren(c);
@@ -431,8 +441,10 @@ private:
     // the icon's corner (the tooltip names the page).
     void paintBadge(Canvas& c, const Button* b) {
         int n = 0;
+#ifndef _WIN32
         if (b == sb_.podcasts_) n = podcastNewEpisodeCount();
-        else if (b == sb_.releases_) n = newReleasesUnseenCount();
+#endif
+        if (b == sb_.releases_) n = newReleasesUnseenCount();
         if (n <= 0) return;
         const auto& col = colors();
         const Rect br = b->rect();
@@ -525,7 +537,9 @@ public:
 private:
     bool hiddenNews() const {
         const Button* pinned = sb_.pinnedButton();
+#ifndef _WIN32
         if (sb_.podcasts_ != pinned && podcastNewEpisodeCount() > 0) return true;
+#endif
         return sb_.releases_ != pinned && newReleasesUnseenCount() > 0;   // 0 without a Spotify session
     }
 
@@ -553,6 +567,10 @@ Sidebar::Sidebar() {
     local_ = nav(tr(L"Yerel dosyalar"), "music-note");
     radio_ = nav(tr(L"Radyo"), "radio");
     podcasts_ = nav(tr(L"Podcastler"), "podcast");
+#ifdef _WIN32
+    // The Windows Spotify Desktop output cannot play downloads, local files, internet radio or podcast episodes yet.
+    for (auto* unsupported : {downloads_, local_, radio_, podcasts_}) unsupported->setVisible(false);
+#endif
     releases_ = nav(tr(L"Yeni çıkanlar"), "sparkle");
     releases_->setVisible(false);
     stats_ = nav(tr(L"İstatistikler"), "stats");
@@ -590,7 +608,9 @@ Sidebar::Sidebar() {
              [] { promptNewPlaylist([](const std::string& id) { ctx().router->navigate({RouteKind::Playlist, id}); }); }},
             rulelists::createMenuItems()[0],   // "Kurallı liste"
             ui::MenuItem::sep()};
-        for (auto& m : transfer::importMenuItems()) items.push_back(std::move(m));   // file, YouTube, Deezer, Apple Music, TIDAL
+#ifndef _WIN32
+        for (auto& m : transfer::importMenuItems()) items.push_back(std::move(m));
+#endif
         items.push_back(rulelists::createMenuItems()[1]);   // a rule list's JSON
         ui::Menu::open(ctx().window, {br.x, br.bottom() + 6}, std::move(items));
     };
@@ -648,15 +668,15 @@ void Sidebar::refresh() {
             const std::string id = p.id;
             const std::wstring name = toWide(p.name);
             const bool editable = !liked && p.editable, owned = p.owned;
-            const sync::Target offline{liked ? sync::Kind::Liked : sync::Kind::Playlist, id, p.name, p.images};
-            b->onContext = [id, name, liked, editable, owned, offline](const ui::MouseEvent& e) {
+
+            b->onContext = [id, name, liked, editable, owned](const ui::MouseEvent& e) {
                 const Route r = liked ? Route{RouteKind::Liked} : Route{RouteKind::Playlist, id};
                 Route rp = r;
                 rp.id += "#play";
                 std::vector<ui::MenuItem> items{
                     {tr(L"Aç"), "arrow-up-right", L"", [r] { ctx().router->navigate(r); }},
                     {tr(L"Çal"), "play", L"", [rp] { ctx().router->navigate(rp); }},
-                    sync::menuItem(offline),
+
                     transfer::exportMenuItem(liked ? transfer::What::Liked : transfer::What::Playlist, id, toUtf8(name))};
                 // Editable Spotify playlists (owned or collaborative): details (owner only) / delete (unfollow).
                 if (editable) {
@@ -683,8 +703,8 @@ void Sidebar::refresh() {
             ui::Menu::open(ctx().window, e.windowPos,
                            {{tr(L"Aç"), "arrow-up-right", L"", [] { ctx().router->navigate({RouteKind::Liked}); }},
                             {tr(L"Çal"), "play", L"", [] { ctx().router->navigate({RouteKind::Liked, "#play"}); }},
-                            sync::menuItem(sync::likedTarget()),
-                            transfer::exportMenuItem(transfer::What::Liked, sync::kLocalLikedId,
+
+                            transfer::exportMenuItem(transfer::What::Liked, "liked",
                                                      toUtf8(tr(L"Beğenilen Şarkılar")))});
         };
         for (const auto& p : lib.playlists()) {
@@ -692,8 +712,8 @@ void Sidebar::refresh() {
             b->setArt(p.images, false);
             const std::string id = p.id;
             const std::wstring name = toWide(p.name);
-            const sync::Target offline{sync::Kind::Playlist, id, p.name, p.images};
-            b->onContext = [id, name, offline](const ui::MouseEvent& e) {
+
+            b->onContext = [id, name](const ui::MouseEvent& e) {
                 // The Spotify playlists' menu: a destructive "Sil" through the shared confirmation (it also leaves the
                 // playlist's page when that is open).
                 ui::MenuItem del{tr(L"Sil"), "trash", L"", [id, name] { confirmDeletePlaylist(id, name); }};
@@ -701,8 +721,8 @@ void Sidebar::refresh() {
                 ui::Menu::open(ctx().window, e.windowPos,
                                {{tr(L"Aç"), "arrow-up-right", L"", [id] { ctx().router->navigate({RouteKind::Playlist, id}); }},
                                 {tr(L"Çal"), "play", L"", [id] { ctx().router->navigate({RouteKind::Playlist, id + "#play"}); }},
-                                sync::menuItem(offline),
-                                transfer::exportMenuItem(transfer::What::Playlist, id, offline.name),
+
+                                transfer::exportMenuItem(transfer::What::Playlist, id, toUtf8(name)),
                                 ui::MenuItem::sep(),
                                 {tr(L"Ayrıntıları düzenle"), "edit", L"", [id] {
                                      if (const auto* pl = ctx().library.playlist(id))
@@ -1152,6 +1172,7 @@ PlayerBar::PlayerBar()
     // Cast to device (app/Casting): the picker beside the volume; while a device plays, a pill with its name too.
     cast_ = add<Button>(ButtonKind::Icon, L"", "cast");
     cast_->setTooltip(tr(L"Cihazda çal"));
+#ifndef _WIN32
     cast_->onClick = [this] {
         const Rect br = cast_->toWindow(cast_->rect());
         cast::showPicker(ctx().window, {br.x, br.y - 6});
@@ -1162,6 +1183,16 @@ PlayerBar::PlayerBar()
         cast::showPicker(ctx().window, {br.x, br.y - 6});
     };
     castLabel_->setVisible(false);
+#else
+    castLabel_ = add<Button>(ButtonKind::Ghost, L"", "tv");
+    cast_->setVisible(false);
+    castLabel_->setVisible(false);
+#endif
+#ifdef _WIN32
+    // These controls require a local audio stream or synchronize Spotify sound with visual media.
+    cast_->setVisible(false);
+    castLabel_->setVisible(false);
+#endif
     for (auto* b : {shuffle_, prev_, next_, repeat_}) b->setIconSize(18);
     // Tooltips name the key of the action where there is one (commands::keyTip), as the menus do.
     shuffle_->setTooltip(commands::keyTip(tr(L"Karıştır"), "shuffle"));
@@ -1184,10 +1215,12 @@ PlayerBar::PlayerBar()
     heart_->onClick = [] {
         const auto* t = ctx().player->current();
         if (!t) return;
-        if (radio::isStationId(t->id)) {   // a station: the heart is the radio favorite
+#ifndef _WIN32
+        if (catalog::isRadioId(t->id)) {   // a station: the heart is the radio favorite
             if (const auto* s = radio::store().find(radio::uuidOf(t->id))) radio::store().toggleFavorite(*s);
             return;
         }
+#endif
         ctx().library.toggleLiked(*t);
     };
     lyrics_->onClick = [this] { ctx().toggleNowPlaying(!nowPlaying_); };
@@ -1200,12 +1233,21 @@ PlayerBar::PlayerBar()
     knob_->onChange = [](float v) { ctx().player->setVolume(v); };
     // "Video modu" (app/VideoMode): the song's music video where the cover is in Now Playing, or in its own window.
     video_ = add<Button>(ButtonKind::Icon, L"", "video");
+#ifndef _WIN32
     video_->onClick = [] { videomode::toggle(); };
-    video_->onContext = [](const ui::MouseEvent& e) { videomode::showMenu(ctx().window, e.windowPos); };   // video mode's menu
+    video_->onContext = [](const ui::MouseEvent& e) { videomode::showMenu(ctx().window, e.windowPos); };
+#else
+    video_->setVisible(false);
+#endif
     // The full-screen visualizer (app/Visualizer), beside video mode: another way to watch the song.
     viz_ = add<Button>(ButtonKind::Icon, L"", "visualizer");
     viz_->setTooltip(commands::keyTip(tr(L"Görselleştirici"), "visualizer"));
     viz_->onClick = [] { commands::run("visualizer"); };
+#ifdef _WIN32
+    // Neither video mode nor audio-reactive visualization is part of the Spotify Desktop target.
+    video_->setVisible(false);
+    viz_->setVisible(false);
+#endif
     sync();
 }
 
@@ -1227,7 +1269,7 @@ void PlayerBar::sync() {
         oldArtist_.setText(artist_.text());
         heartFrom_ = heart_->visible() ? heart_->rect().x : -1.f;
     }
-    live_ = t && radio::isStationId(t->id);
+    live_ = t && catalog::isRadioId(t->id);
     shown_.images = t ? t->album.images : std::vector<catalog::Image>{};
     shown_.live = live_;
     shown_.recommended = t && t->recommended;
@@ -1249,7 +1291,11 @@ void PlayerBar::sync() {
     const auto rep = p ? p->repeat() : RepeatMode::Off;
     repeat_->setActive(rep != RepeatMode::Off);
     repeat_->setIcon(rep == RepeatMode::One ? "repeat-one" : "repeat");
+#ifdef _WIN32
+    const bool liked = t && ctx().library.isLiked(t->id);
+#else
     const bool liked = t && (live_ ? radio::store().isFavorite(radio::uuidOf(t->id)) : ctx().library.isLiked(t->id));
+#endif
     heart_->setIcon(liked ? "heart-filled" : "heart");
     heart_->setActive(liked);
     // Liked / unliked while it plays (the heart, a row's heart, Ctrl+L, a menu, the phone): the feedback. Another song
@@ -1289,12 +1335,16 @@ void PlayerBar::sync() {
     sleep_->setActive(sleepTimerActive());
     sleep_->setTooltip(sleepTimerActive() ? i18n::format(tr(L"Uyku zamanlayıcı · {}"), {sleepTimerLabel()})
                                           : std::wstring(tr(L"Uyku zamanlayıcı")));
-    video_->setVisible(videomode::offered());   // not for podcasts and radio
-    video_->setEnabled(videomode::enabled());   // a file / stand-in source has no video to follow
+#ifndef _WIN32
+    video_->setVisible(videomode::offered());
+    video_->setEnabled(videomode::enabled());
     video_->setActive(videomode::on());
     video_->setTooltip(!videomode::enabled() ? std::wstring(tr(L"Bu şarkı için video yok"))
                        : videomode::on()     ? commands::keyTip(tr(L"Video modunu kapat"), "video-mode")
                                              : commands::keyTip(tr(L"Video modu"), "video-mode"));
+#else
+    video_->setVisible(false);
+#endif
     for (auto* b : {prev_, next_}) b->setEnabled(t != nullptr);
     // Listen together: a guest's transport follows the host (requests when the host allows it, else off), shuffle and
     // repeat are the host's.
@@ -1316,13 +1366,14 @@ void PlayerBar::sync() {
             repeat_->setEnabled(true);
         }
     }
-    // Cast to device: the icon lights up, the pill names the device (the knob is the device's volume then).
+#ifndef _WIN32
     cast_->setActive(cast::active());
     cast_->setTooltip(cast::tooltip());
     castLabel_->setLabel(cast::pillLabel());
     castLabel_->setIcon(cast::deviceIcon());
     castLabel_->setActive(cast::active());
     castLabel_->setTooltip(cast::tooltip());
+#endif
     if (p) knob_->setValue(p->volume());   // volume / mute shortcuts
     // Keyboard-focused seek bar: arrows step 5 s like the global shortcuts (0 = the slider's 2 % default).
     const int64_t durMs = p ? p->durationMs() : 0;
@@ -1459,14 +1510,18 @@ void PlayerBar::layout() {
     heart_->setRect({heartX, cy - 16 - 8, 32, 32});
     // No heart for a track that can't be liked (logged in: only Spotify tracks).
     const auto* cur = ctx().player ? ctx().player->current() : nullptr;
-    heart_->setVisible(!nowPlaying_ && cur && (radio::isStationId(cur->id) || ctx().library.canLike(cur->id)));
+    heart_->setVisible(!nowPlaying_ && cur && (catalog::isRadioId(cur->id) || ctx().library.canLike(cur->id)));
     // Cast to device: while a device plays, its name as a pill after the title (a long name trimmed with "…"; without
     // room the lit cast icon beside the volume says it).
     {
         const float infoEnd = std::max(heart_->visible() ? heartX + 32 : textX + tw, textX + std::min(maxW, std::ceil(artist_.measure().w)));
         const float x = infoEnd + 10;
         const float pillW = std::min({200.f, std::ceil(castLabel_->naturalWidth()), colX - 24 - x});
+#ifndef _WIN32
         const bool pill = cast::active() && !nowPlaying_ && pillW >= 96;
+#else
+        const bool pill = false;
+#endif
         castLabel_->setVisible(pill);
         if (pill) castLabel_->setRect({x, cy - 16, pillW, 32});
     }
@@ -1474,23 +1529,30 @@ void PlayerBar::layout() {
 
 bool PlayerBar::onMouseDown(const ui::MouseEvent& e) {
     const gfx::Point p{e.pos.x - rect().x, e.pos.y - rect().y};
-    if (e.button == ui::MouseButton::Left && nowPlaying_ && stripRect_.contains(p)) {   // the spectrum strip
+#ifndef _WIN32
+    if (e.button == ui::MouseButton::Left && nowPlaying_ && stripRect_.contains(p)) {
         commands::run("visualizer");
         return true;
     }
+#endif
     if (e.button == ui::MouseButton::Left && !nowPlaying_ && (artRect_.contains(p) || infoRect_.contains(p)) &&
         ctx().player->current()) {
         const auto* t = ctx().player->current();
         if (artRect_.contains(p)) ctx().toggleNowPlaying(true);
-        else if (radio::isStationId(t->id)) ctx().router->navigate({RouteKind::Radio});
+        else if (catalog::isRadioId(t->id)) ctx().router->navigate({RouteKind::Radio});
+#ifndef _WIN32
         else if (catalog::isPodcastId(t->id)) openEpisodeShow(*t);
+#endif
         else if (!t->album.id.empty()) ctx().router->navigate({RouteKind::Album, t->album.id});
         return true;
     }
     if (e.button == ui::MouseButton::Right && infoRect_.contains(p)) {
         if (const auto* t = ctx().player->current()) {
-            if (radio::isStationId(t->id)) showStationMenu(*t, e.windowPos);
-            else showTrackMenu({*t}, e.windowPos);
+#ifndef _WIN32
+            if (catalog::isRadioId(t->id)) showStationMenu(*t, e.windowPos);
+            else
+#endif
+                showTrackMenu({*t}, e.windowPos);
         }
         return false;
     }
@@ -1576,7 +1638,11 @@ void PlayerBar::paint(Canvas& c) {
     if (!seek_->dragging()) seek_->setValue(!live_ && dur > 0 ? static_cast<float>(pos) / static_cast<float>(dur) : 0.f);
     seek_->setBuffered(p && !live_ ? p->bufferedFraction() : 0.f);
     // A podcast episode's chapters as marks on the wave (app/PodcastExtras).
+#ifndef _WIN32
     seek_->setMarks(t && catalog::isPodcastId(t->id) ? podcast::chapterMarks(dur) : std::vector<float>{});
+#else
+    seek_->setMarks({});
+#endif
 
     if (nowPlaying_) {
         // Spectrum strip instead of track info (hi-fi cue from the Now Playing mock).
@@ -1691,7 +1757,7 @@ void QueuePanel::saveAsPlaylist() {
     if (!p || p->currentOrderIndex() < 0) return;
     std::vector<catalog::Track> tracks;
     for (int i = p->currentOrderIndex(); i < static_cast<int>(p->order().size()); ++i)
-        if (const auto& t = p->items()[p->order()[i]]; !radio::isStationId(t.id) && !catalog::isPodcastId(t.id)) {
+        if (const auto& t = p->items()[p->order()[i]]; !catalog::isRadioId(t.id) && !catalog::isPodcastId(t.id)) {
             tracks.push_back(t);   // songs only
             tracks.back().queued = tracks.back().recommended = false;
         }
@@ -1726,7 +1792,7 @@ void QueuePanel::sync() {
     }
     // "12 · 34 DK": upcoming tracks · their minutes; stations have no length: "12 İSTASYON".
     const auto* cur = p ? p->current() : nullptr;
-    const bool stations = cur && radio::isStationId(cur->id);
+    const bool stations = cur && catalog::isRadioId(cur->id);
     meta_.setText(stations ? toUpperTr(i18n::plural(L"{} istasyon", count))
                            : i18n::format(tr(L"{} · {} DK"), {std::to_wstring(count), std::to_wstring(remaining / 60000)}));
     // "Kuyruğu kaydet" makes a playlist of songs: not for a list of stations.
@@ -2096,7 +2162,7 @@ void QueuePanel::paint(Canvas& c) {
         const float alpha = (blocked || snoozedUntil > 0 || filters::explicitSkipped(t)) && !current ? 0.38f : 1.f;
         const float art = current ? 48.f : Settings::get().compactLists ? 28.f : 36.f;
         const Rect artR{x, rr.cy() - art * 0.5f, art, art};
-        const bool station = radio::isStationId(t.id);
+        const bool station = catalog::isRadioId(t.id);
         if (station) drawStationArt(c, t.album.images, artR, gfx::radii().art, current ? Priority::High : Priority::Normal);
         else drawArtwork(c, t.album.images, artR, gfx::radii().art, Placeholder::Album, false, current ? Priority::High : Priority::Normal);
         if (alpha < 1) c.fillRect(artR, col.bgBase.withAlpha(0.6f));

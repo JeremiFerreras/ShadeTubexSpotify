@@ -2933,5 +2933,7 @@
   "Hafif": "弱",
   "Orta": "中",
   "Güçlü": "強",
-  "Kulaklıkta tamamen sola ya da sağa kaydırılmış sesleri (eski stereo kayıtlarda sık görülür) doğallaştırır, kulağı yormaz: her kanalın baslarından biraz, hoparlörden dinler gibi az gecikmeyle öbür kulağa da verilir. Ortadaki sesler değişmez. Hafif en az değiştireni, Güçlü hoparlöre en yakın olanıdır; hoparlörle dinlerken gerekmez.": "左右いっぱいに振られた音（古いステレオ録音によくあります）をヘッドホンで自然に聞こえるようにし、耳の疲れを抑えます。スピーカーで聴くときのように、各チャンネルの低音を少しだけ、わずかに遅らせて反対側の耳にも届けます。中央の音は変わりません。「弱」は変化が最も小さく、「強」は最もスピーカーに近い聞こえ方です。スピーカーで聴くときは不要です。"
+  "Kulaklıkta tamamen sola ya da sağa kaydırılmış sesleri (eski stereo kayıtlarda sık görülür) doğallaştırır, kulağı yormaz: her kanalın baslarından biraz, hoparlörden dinler gibi az gecikmeyle öbür kulağa da verilir. Ortadaki sesler değişmez. Hafif en az değiştireni, Güçlü hoparlöre en yakın olanıdır; hoparlörle dinlerken gerekmez.": "左右いっぱいに振られた音（古いステレオ録音によくあります）をヘッドホンで自然に聞こえるようにし、耳の疲れを抑えます。スピーカーで聴くときのように、各チャンネルの低音を少しだけ、わずかに遅らせて反対側の耳にも届けます。中央の音は変わりません。「弱」は変化が最も小さく、「強」は最もスピーカーに近い聞こえ方です。スピーカーで聴くときは不要です。",
+  "Spotify kitaplığın, çalma listelerin ve aramaların burada.": "Spotify のライブラリ、プレイリスト、検索結果をここで利用できます。",
+  "Seçtiğin Spotify şarkıları resmi Spotify uygulamasında çalınır.": "選択した Spotify の楽曲は、公式 Spotify デスクトップアプリで直接再生されます。"
 }

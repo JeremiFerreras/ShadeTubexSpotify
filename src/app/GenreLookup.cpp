@@ -3,7 +3,9 @@
 
 #include "app/AppContext.h"
 #include "app/Genres.h"
+#ifndef _WIN32
 #include "app/LocalLibrary.h"
+#endif
 #include "app/SettingsWidgets.h"
 #include "app/Source.h"
 #include "core/I18n.h"
@@ -67,8 +69,9 @@ bool isMbid(const std::string& id) {
     return id.size() == 36 && id[8] == '-' && id[13] == '-' && id[18] == '-' && id[23] == '-';
 }
 
-// The local files' genres: per track, and per artist name (the 3 most common over their files).
+// Local-file tags enrich genres on non-Windows platforms; Windows uses MusicBrainz for Spotify artists.
 void addLocal(Snapshot& s) {
+#ifndef _WIN32
     auto& lib = LocalLibrary::get();
     const auto entries = lib.sharedEntries();
     const auto& tracks = lib.tracks();
@@ -90,6 +93,9 @@ void addLocal(Snapshot& s) {
         for (const auto& c : genres::aggregate(items, 1, 3)) top.push_back(c.label);
         if (!top.empty()) s.localArtists.emplace(k, std::move(top));
     }
+#else
+    (void)s;
+#endif
 }
 
 void notify() {
@@ -192,10 +198,12 @@ void lookupNext() {
 void housekeeping() {
     auto& s = state();
     if (!s.storeLoaded) return;
+#ifndef _WIN32
     if (LocalLibrary::get().generation() != s.localGen) {   // a scan / tag edit: the local genres again
         s.localGen = LocalLibrary::get().generation();
         rebuildSoon();
     }
+#endif
     if (s.rebuildPosted) rebuildSnapshot();
     saveSoon(false);
     if (!enabled() || s.busy || steadyMs() < s.nextMs) return;
@@ -273,7 +281,9 @@ void init() {
               if (r && *r) s.store = std::move(**r);
               s.storeLoaded = true;
               ST_LOG_INFO("genres", "{} artist genre answers", s.store.size());
+#ifndef _WIN32
               s.localGen = LocalLibrary::get().generation();
+#endif
               rebuildSnapshot();
           });
     ctx().housekeepingHooks.push_back([] { housekeeping(); });
@@ -296,10 +306,16 @@ void init() {
 
 void buildSettingsRows(ui::Column* c, const std::function<void()>&) {
     const size_t known = knownArtists();
+#ifdef _WIN32
+    std::wstring desc = tr(L"Spotify kitaplığındaki sanatçıların türlerini arka planda MusicBrainz'den öğrenir. "
+                           L"Bu bilgiler Kitaplık'taki tür çipleri, şarkı listelerindeki \"tür:\" araması ve kurallı "
+                           L"listelerin Tür alanında kullanılır.");
+#else
     std::wstring desc = tr(L"Kitaplığındaki sanatçıların türlerini arka planda MusicBrainz'den öğrenir (dakikada birkaç "
                            L"sanatçı). Kitaplık'taki tür çipleri, şarkı listelerinde \"tür:\" araması ve kurallı listelerin "
                            L"Tür alanı bunları kullanır; yerel dosyaların tür etiketi her zaman kullanılır. Spotify ve "
                            L"YouTube Music tür bilgisi vermiyor.");
+#endif
     if (known > 0) desc += L"\n" + i18n::plural(L"{} sanatçının türü biliniyor", static_cast<int64_t>(known));
     settingsToggle(c, tr(L"Türleri MusicBrainz'den öğren"), desc, Settings::get().genreLookup, [](bool v) {
         Settings::get().genreLookup = v;

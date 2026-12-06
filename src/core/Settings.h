@@ -85,26 +85,15 @@ struct Settings {
 
     // Integrations
     bool scrobbleEnabled = true;         // Last.fm / ListenBrainz (credentials live DPAPI-encrypted in scrobble.dat)
-    bool ytmHistoryEnabled = false;      // YouTube Music listening history (app/YtmHistory; the session in ytmusic.dat)
     bool discordEnabled = false;         // Discord Rich Presence ("dinliyor")
     std::string discordAppId;            // the user's Discord application id (required by Discord RPC)
-    bool sponsorBlockEnabled = true;     // skip non-music / sponsor segments of the matched YouTube video
     bool endlessPlayback = true;         // queue ended: continue with Spotify's radio of the last tracks (logged in)
     // Smart shuffle / "Geliştir" (app/SmartShuffle): with shuffle on, recommended songs mixed into the queue; and the
     // collections ("liked" or a playlist id) whose page shows recommendations in the list.
     bool smartShuffle = false;
     std::vector<std::string> enhancedCollections;
-    // Backup audio source used when YouTube itself fails: "off" | "piped" | "invidious" (the kind asked first; the
-    // other kind's built-in servers follow).
-    // altSourceInstance: API base URL of the instance ("" = the built-in list, tried in order).
-    std::string altSource = "off";
-    std::string altSourceInstance;
-    // With the backup source on: when neither YouTube nor a backup server plays a song, look for it on SoundCloud
-    // (full-length uploads whose duration matches; youtube/SoundCloud).
-    bool altSoundCloud = true;
     // The catalog used while no Spotify account is connected (app/Source): "musicbrainz" (MusicBrainz / ListenBrainz)
     // or "ytmusic" (YouTube Music, src/ytmusic). Picked on the connect screen or in Ayarlar › Spotify.
-    std::string openCatalog = "musicbrainz";
     std::vector<std::string> localFolders;   // "Yerel dosyalar": folders scanned for the user's own music files
     std::string localView;               // its view: "songs" (also ""), "albums", "artists", "folders"
     std::string localFolder;             // the folder its Klasörler view showed last ("" = the top level)

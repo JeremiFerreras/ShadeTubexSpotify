@@ -1,10 +1,9 @@
 #pragma once
 // "Sözden şarkı bul" in the app (docs/DEVELOPMENT.md, "Lyrics tools"): a remembered line of lyrics -> songs of the
 // active catalog. lyrics::searchGenius names the songs and the line each was found by; every one is then looked up in
-// the active catalog (Spotify / YouTube Music / MusicBrainz, by title and artist) so it plays and has its menu like any
-// search result. When Genius can't be asked (offline, a bot check), YouTube Music's song search for the line is the
-// fallback (it resolves lyric fragments too, without naming the line). The Search page shows the hits in its "Sözler"
-// tab; the command palette's "Sözden şarkı bul" opens that tab.
+// Spotify (when signed in) or MusicBrainz (when logged out), by title and artist, so it behaves like any search result.
+// If Genius is unavailable, the feature reports that failure instead of silently switching to a different service.
+// The Search page shows the hits in its "Sözler" tab; the command palette's "Sözden şarkı bul" opens that tab.
 #include "catalog/Models.h"
 #include "lyrics/LyricSearch.h"
 
@@ -46,14 +45,14 @@ struct Hit {
 };
 struct Answer {
     std::vector<Hit> hits;      // the source's order, at most 8
-    std::string source;         // lyrics::kSourceGenius, or "ytmusic" (the fallback)
+    std::string source;         // lyrics::kSourceGenius
     bool failed = false;        // no source could be asked
     bool pending() const;       // some hits still wait for their catalog lookup
 };
 
 // Worker thread, in two steps so the page can show the songs before the catalog answers (MusicBrainz allows a request
-// a second): search() asks the source (Genius, else YouTube Music) and gives its songs, Pending; resolve() looks them
-// up in the active catalog in parallel (on MusicBrainz only the first four) and drops a second entry of one catalog
+// a second): search() asks Genius and gives its songs, Pending; resolve() looks them up in the active catalog in parallel
+// (on MusicBrainz only the first four) and drops a second entry of one catalog
 // song. `api`: the Spotify session captured on the UI thread (nullptr = the open catalog). Both throw
 // OperationCanceledException when `ct` fires.
 Answer search(const std::string& query, const YoutubeExplode::CancellationToken& ct = {});
@@ -69,7 +68,7 @@ std::optional<catalog::Track> findInCatalog(spotify::Api* api, const std::string
 const Answer* cached(const std::wstring& query);
 void remember(const std::wstring& query, const Answer& a);
 
-// The "Sözler" tab's content: a header (the source), then a row per hit - cover, title, artist, the line the words were
+// The "Sözler" tab's content: a Genius header, then a row per hit - cover, title, artist, the line the words were
 // found in with them highlighted - or the empty / failed state. Rows go to `nav` (arrow-key stops); Enter / a click
 // plays the hit (with the other found hits after it), the context menu is the song's; a hit the catalog doesn't have
 // runs `searchCatalog("<artist> <title>")`, a normal search for it.

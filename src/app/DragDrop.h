@@ -3,9 +3,8 @@
 //
 // Inside the app: rows dragged out of a track table (TrackTable) carry their tracks. A ghost (count + first title)
 // follows the pointer and the widget under it is asked whether it takes them (DropTarget): the sidebar's playlists
-// and Liked Songs, and the queue panel. From Windows Explorer: audio files and folders dragged onto the main window
-// (an OLE drop target) are read on a worker into tracks (app/DroppedFiles) and play at once, or join the queue where
-// they are dropped on the queue panel.
+// and Liked Songs, and the queue panel. The non-Windows target also accepts audio files / folders from its file manager;
+// that path uses the local-audio library and is intentionally unavailable in the Spotify Desktop Windows build.
 //
 // Everything here runs on the UI thread (OLE calls the drop target from the message loop).
 #include "app/AppContext.h"

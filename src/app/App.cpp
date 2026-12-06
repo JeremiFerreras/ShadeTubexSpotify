@@ -13,19 +13,16 @@
 #include "app/CommandPalette.h"
 #include "app/Commands.h"
 #include "app/Display.h"
-#include "app/InternetRadio.h"
 #include "app/JamInvite.h"
 #include "app/LinkOpener.h"
 #include "app/LyricsService.h"
 #include "app/LoginWindow.h"
-#include "app/MatchPicker.h"
 #include "app/MemDemo.h"
 #include "app/NowPlaying.h"
 #include "app/OverlayDemo.h"
 #include "app/PageWidgets.h"
 #include "app/Pages.h"
 #include "app/PodcastUi.h"
-#include "app/Preview.h"
 #include "app/HomeCustomize.h"
 #include "app/PrivateSession.h"
 #include "app/Router.h"
@@ -60,11 +57,12 @@
 #include "gfx/Icons.h"
 #include "gfx/ImageCache.h"
 #include "gfx/Theme.h"
+#ifndef _WIN32
 #include "player/AudioCache.h"
+#endif
 #include "ui/Micro.h"
 #include "ui/Popups.h"
 #include "ui/Window.h"
-#include "ytmusic/YtMusic.h"
 
 #include <algorithm>
 #include <chrono>
@@ -160,29 +158,33 @@ bool resolveLightTheme(ThemeMode mode) {
 
 App::App(LaunchOptions options) : options_(std::move(options)) {
     startedAt_ = ui::frame::realNow();
+#ifndef _WIN32
     YoutubeExplode::YoutubeClientOptions yto;
     yto.httpClient = http::client();
     yto.language = i18n::code();
     yto.region = Settings::get().region;
     matcher_ = std::make_unique<youtube::MatchService>(YoutubeExplode::YoutubeClient(yto));
-    // Song cache: read on a worker right away (a play before that loads it on its own worker).
+    // Song cache is used only by the non-Spotify audio-engine build.
     audioCache_ = std::make_unique<player::AudioCache>(paths::cacheDir() / L"audio");
     audioCache_->setLimit(int64_t{Settings::get().audioCacheMb} << 20);
     background(Priority::Low, [cache = audioCache_.get()] { cache->load(); });
-    player_ = std::make_unique<player::Player>(*matcher_);
+    player_ = std::make_unique<player::Player>(matcher_.get());
     player_->setCache(audioCache_.get());
+#else
+    // Spotify Desktop owns audio decoding. Do not instantiate the old stream resolver or disk audio cache.
+    player_ = std::make_unique<player::Player>(nullptr);
+#endif
 #ifdef _WIN32
     // Spotify Desktop owns music decoding/output; ShadeTube keeps the catalog and queue.
     player_->setRemoteOutput(std::make_shared<SpotifyDesktopOutput>(Settings::get().volume), false);
 #endif
-    // YouTube Music (the open catalog's other choice) talks through the same YouTube session as playback.
-    ytm::setClient(matcher_->client());
-    source::applyOpenCatalog();
 
     auto& c = ctx();
+#ifndef _WIN32
     c.matcher = matcher_.get();
-    c.player = player_.get();
     c.audioCache = audioCache_.get();
+#endif
+    c.player = player_.get();
     c.themeOverride = options_.theme;   // main.cpp already loaded the palette for it
     c.applyTheme = [this] { applyTheme(); };
     c.restartApp = [this] { restart(); };
@@ -194,13 +196,6 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     scrobbler_->load();
     scrobbler_->enabled = Settings::get().scrobbleEnabled;
     c.scrobbler = scrobbler_.get();
-    // The YouTube Music history (issue #3): the same "really listened" moment as the scrobbles, for the song's YouTube
-    // video. The scrobbler already leaves out radio, podcasts and private sessions (onStopped below).
-    ytmHistory_ = std::make_unique<YtmHistory>();
-    ytmHistory_->load();
-    ytmHistory_->enabled = Settings::get().ytmHistoryEnabled;
-    c.ytmHistory = ytmHistory_.get();
-    scrobbler_->onListened = [this](const ScrobbleTrack& t, int64_t) { reportYtmHistory(t); };
     discord_ = std::make_unique<DiscordRpc>();
     c.discord = discord_.get();
     c.syncDiscord = [this] { syncDiscord(); };
@@ -509,7 +504,6 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
         window_->invalidate();
         if (mini_) mini_->window()->invalidate();
     };
-    c.showMatchPicker = [](const catalog::Track& t) { showMatchPicker(t); };
     c.openMiniPlayer = [this] { openMini(); };
 
     // Notification-area icon for the whole app lifetime (see Tray.h for why it is not only shown while hidden).
@@ -552,8 +546,7 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
 #ifdef _WIN32
     player_->spotifyUriResolver = [this](const catalog::Track& track, const YoutubeExplode::CancellationToken& ct) {
         if (const std::string uri = mb::spotifyTrackUriFromRecordingMbid(track.id, ct); !uri.empty()) return uri;
-        // Only pinned YouTube Music songs can enter this metadata resolver; other source IDs fail closed.
-        return session_ ? session_->api().resolveYtmTrack(track, ct) : std::string();
+        return std::string{};
     };
 #endif
     // The saved accounts first (a single-account profile migrates here): every feature reads its per-account files from
@@ -596,7 +589,9 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     };
 
     c.library.load();
+#ifndef _WIN32
     c.downloads.load();
+#endif
     showShell();
     // Started by Windows at sign-in with "Tepside başlat": no window, only the tray icon (it is added as soon as the
     // taskbar exists; see housekeeping() for the fallback). Dev captures always show the window.
@@ -653,26 +648,6 @@ void App::startLogin() {
         });
         toast(tr(L"Spotify'a bağlanılıyor…"));
     });
-}
-
-// A play qualified (Scrobbler::onListened): into the YouTube Music history when it is on, for the YouTube video the song
-// played from. Only songs with a video: the user's own local files and the backup server's stand-in (no video id) stay
-// out, and so does anything during a private session (radio and podcasts never get here: the scrobbler ignores them).
-void App::reportYtmHistory(const ScrobbleTrack& t) {
-    if (!ytmHistory_ || !ytmHistory_->enabled || !ytmHistory_->connected()) return;
-    if (!privsession::records(privsession::Recorder::Scrobble)) return;
-    const catalog::Track* cur = player_ ? player_->current() : nullptr;
-    if (!cur || cur->id != t.id) return;
-    std::string videoId;
-    if (const auto m = player_->currentMatch(); m && !m->videoId.empty())
-        videoId = m->videoId;           // streamed, or from the song cache
-    else if (!cur->videoId.empty())
-        videoId = cur->videoId;         // a YouTube Music song (always its own video)
-    else if (matcher_)
-        if (const auto cm = matcher_->cachedMatch(t.id); cm && !cm->videoId.empty())
-            videoId = cm->videoId;      // a download: the video it was matched to
-    if (videoId.empty()) return;
-    ytmHistory_->report(std::move(videoId), t.artist.empty() ? t.title : t.artist + " - " + t.title);
 }
 
 // Spotify refused an account's cookie (spotify/Session::onExpired): a prompt that stays out of the way, with the login
@@ -752,7 +727,9 @@ App::~App() {
 #endif
     persist();       // also stores the mini player position while it is still on screen; the persist hooks stop the
                      // features' long pool work (a sync listing, imports, scans, podcast downloads, video lookups)
+#ifndef _WIN32
     ctx().downloads.shutdown();   // the active download stops (its record was saved queued just now)
+#endif
     auto& c = ctx();
     c.openMiniPlayer = nullptr;
     c.miniToast = nullptr;
@@ -788,11 +765,9 @@ App::~App() {
     c.syncDiscord = nullptr;
     c.applyTrayIcon = nullptr;
     c.scrobbler = nullptr;
-    c.ytmHistory = nullptr;
     c.discord = nullptr;
     if (scrobbler_) scrobbler_->onListened = nullptr;
     scrobbler_.reset();
-    ytmHistory_.reset();
     discord_.reset();   // joins the RPC thread promptly; closing the pipe removes the presence
     // Pool tasks still running may use the services freed below through raw pointers (MatchService, AudioCache, the
     // Spotify Api): wait for them. The pages are gone (their queued work is skipped) and the long jobs were cancelled
@@ -806,20 +781,24 @@ App::~App() {
         g_servicesKept = true;
         ST_LOG_WARN("app", "exit: {} pool task(s) still running after 4 s ({} queued); the services stay until the end",
                     ThreadPool::shared().running(), ThreadPool::shared().pending());
+#ifndef _WIN32
         c.matcher = nullptr;
         c.audioCache = nullptr;
-        c.session = nullptr;
         (void)matcher_.release();
         (void)audioCache_.release();
+#endif
+        c.session = nullptr;
         (void)session_.release();
         return;
     }
     if (const auto waited = std::chrono::steady_clock::now() - waitStart; waited > std::chrono::milliseconds(100))
         ST_LOG_INFO("app", "exit: waited {} ms for the pool", std::chrono::duration_cast<std::chrono::milliseconds>(waited).count());
+#ifndef _WIN32
     matcher_.reset();
     c.matcher = nullptr;
     audioCache_.reset();   // after the player: its download threads are joined (flushes the index)
     c.audioCache = nullptr;
+#endif
     session_.reset();
     c.session = nullptr;
 }
@@ -885,20 +864,10 @@ void App::showShell() {
     initFeatures();
     ui::startScrollDemo(*window_);   // dev: SHADETUBE_SCROLL_DEMO (docs/DEVELOPMENT.md 5.4)
     commands::initSystemFeatures();   // key bindings cleanup + the "Windows ile başlat" Run value
-    // Lyrics are timed to the song: the parts of a music video SponsorBlock skips (intro skits, sponsor spots) aren't
-    // in it, so they come out of the lyrics' clock.
-    setLyricsExtraProvider([this] {
-        lyrics::Ranges extra;
-        const auto m = player_ ? player_->currentMatch() : std::nullopt;
-        if (!m || m->videoId != sponsor_.videoId() || !Settings::get().sponsorBlockEnabled) return extra;
-        for (const auto& s : sponsor_.segments()) extra.emplace_back(s.startMs, s.endMs);
-        return extra;
-    });
     wireSession();
-    // Restore a saved sp_dc (starts a background token + library fetch). With no session and not in preview,
-    // greet the user with the connect screen; they can still choose "Spotify olmadan keşfet".
+    // Restore the saved Spotify session; without one, show the Spotify connection screen.
     session_->restore();
-    if ((!options_.preview && !session_->loggedIn() && session_->state() != spotify::SessionState::Connecting) ||
+    if ((!session_->loggedIn() && session_->state() != spotify::SessionState::Connecting) ||
         options_.route == "connect")
         shell_->setConnect(true);
     shell_->sidebar()->refresh();
@@ -915,14 +884,18 @@ void App::showShell() {
     else if (options_.route == "liked") start = {RouteKind::Liked};
     else if (options_.route == "library") start = {RouteKind::Library};
     else if (options_.route.rfind("library:", 0) == 0) start = {RouteKind::Library, options_.route.substr(8)};
+#ifndef _WIN32
     else if (options_.route == "downloads") start = {RouteKind::Downloads};
+#endif
     else if (options_.route == "stats") start = {RouteKind::Stats};
+#ifndef _WIN32
     else if (options_.route == "local") start = {RouteKind::LocalFiles};
     else if (options_.route.rfind("local:", 0) == 0) start = {RouteKind::LocalFiles, options_.route.substr(6)};
     else if (options_.route == "radio") start = {RouteKind::Radio};
     else if (options_.route.rfind("radio:", 0) == 0) start = {RouteKind::Radio, options_.route.substr(6)};
     else if (options_.route == "podcasts") start = {RouteKind::Podcasts};
     else if (options_.route.rfind("podcasts:", 0) == 0) start = {RouteKind::Podcasts, options_.route.substr(9)};
+#endif
     else if (options_.route.rfind("smart:", 0) == 0) start = {RouteKind::SmartList, options_.route.substr(6)};
     else if (options_.route == "releases") start = {RouteKind::NewReleases};
     else if (options_.route.rfind("profile:", 0) == 0) start = {RouteKind::Profile, options_.route.substr(8)};
@@ -931,16 +904,9 @@ void App::showShell() {
     startRoute_ = start;
     router_->navigate(start, true);
     if (player_) player_->restoreSession();
-    if (player_ && !options_.previewPlay.empty()) {
-        // Dev: "Artist - Title" -> a synthetic catalog track through the real match + stream pipeline.
-        catalog::Track t;
-        const auto dash = options_.previewPlay.find(" - ");
-        t.artists.push_back({"", dash == std::string::npos ? "" : options_.previewPlay.substr(0, dash)});
-        t.name = dash == std::string::npos ? options_.previewPlay : options_.previewPlay.substr(dash + 3);
-        t.id = "preview:" + options_.previewPlay;
-        player_->playContext({t}, 0, {"preview", tr(L"Önizleme")});
-    }
+#ifndef _WIN32
     if (player_ && !options_.playEpisode.empty()) devPlayEpisode(options_.playEpisode);
+#endif
     if (options_.route == "nowplaying" || options_.route == "lyrics")
         Dispatcher::post([this] { ctx().toggleNowPlaying(true); });
     if (options_.route == "lyrics")   // dev: the full-screen lyrics over Now Playing
@@ -964,6 +930,7 @@ void App::showShell() {
         }
     }
     if (options_.login) Dispatcher::post([this] { startLogin(); });
+#ifndef _WIN32
     if (!options_.download.empty()) {
         catalog::Track t;
         const auto dash = options_.download.find(" - ");
@@ -972,17 +939,11 @@ void App::showShell() {
         t.id = "dl:" + options_.download;
         Dispatcher::post([this, t] { ctx().downloads.enqueue(t); });
     }
+#endif
 }
 
 void App::wirePlayer() {
     player_->onChanged = [this] {
-        // SponsorBlock follows the YouTube video that is actually playing ("" while resolving or for an offline
-        // file). Same id = no-op. `enabled` is synced first so a user who turned it off never triggers a lookup.
-        {
-            sponsor_.enabled = Settings::get().sponsorBlockEnabled;
-            const auto m = player_->currentMatch();
-            sponsor_.setVideo(m ? m->videoId : std::string{}, m ? m->durationSec * 1000LL : 0);
-        }
         syncSmtc();
         syncThumbBar();
         // End of the queue is Status::Idle (current() is kept), so treat Idle as "stopped" for scrobbling.
@@ -1015,11 +976,10 @@ void App::wirePlayer() {
         syncTray();
         // A radio station is no song: it stays out of the play history (the Radyo page keeps its own recently played)
         // and is never scrobbled (hours of a station would count as one play of "the station by its country").
-        const bool station = radio::isStationId(t.id);
+        const bool station = catalog::isRadioId(t.id);
         // A podcast episode is no song either: not in the play history, never scrobbled.
         const bool episode = catalog::isPodcastId(t.id);
-        // Gizli oturum (app/PrivateSession): nothing of it goes into the history, nor to Last.fm / ListenBrainz or the
-        // YouTube Music history.
+        // Private sessions do not enter local history or external scrobbling.
         const bool unrecorded = !privsession::records(privsession::Recorder::History);
         if (!station && !episode && !unrecorded) ctx().library.recordPlay(t);
         if (shell_) {
@@ -1034,29 +994,15 @@ void App::wirePlayer() {
         for (auto& hook : ctx().trackChangedHooks) hook(t);
     };
     player_->onError = [](const std::wstring& msg) { toast(msg, true); };
-    // A private session started: the song playing now stops counting for Last.fm / ListenBrainz and the YouTube Music
-    // history, and leaves Discord.
+    // A private session started: the song stops counting for external scrobbling and leaves Discord.
     privsession::onChanged([this] {
         if (privsession::active() && scrobbler_) scrobbler_->onStopped();
         syncDiscord();
         syncTray();
         if (window_) window_->invalidate();
     });
-    // A song in the song cache keeps its video's SponsorBlock segments: an offline play skips the same parts.
-    sponsor_.stored = [this](const std::string& videoId, const std::string& key) {
-        return audioCache_ ? audioCache_->sponsor(videoId, key) : std::nullopt;
-    };
-    sponsor_.onFetched = [this](const std::string& videoId, const std::string& key, const std::string& json) {
-        if (audioCache_) audioCache_->setSponsor(videoId, key, json);
-    };
-    // Song preview (app/Preview): about 35 % in, past a SponsorBlock segment this session already knows of the video.
-    player_->previewStartFor = [this](const catalog::Track&, const youtube::Match* m, int64_t durationMs) {
-        std::vector<std::pair<int64_t, int64_t>> skip;
-        if (m && Settings::get().sponsorBlockEnabled)
-            for (const auto& s : sponsor_.knownSegments(m->videoId, m->durationSec * 1000LL)) skip.emplace_back(s.startMs, s.endMs);
-        return preview::startPoint(durationMs, skip);
-    };
-    // Offline: play a downloaded track from its file instead of resolving YouTube.
+#ifndef _WIN32
+    // Local files and downloads use the separate audio-engine output, not Spotify Desktop.
     player_->localFileFor = [](const std::string& id) -> std::wstring {
         const auto* it = ctx().downloads.item(id);
         if (it && it->state == DlState::Done && !it->filePath.empty()) return toWide(it->filePath);
@@ -1064,6 +1010,7 @@ void App::wirePlayer() {
             if (std::wstring path = resolve(id); !path.empty()) return path;
         return {};
     };
+#endif
 }
 
 // Pushes the player state to the Windows media controls. Every Smtc setter drops unchanged values, so this is
@@ -1112,33 +1059,6 @@ void App::syncDiscord() {
                           dur > 0 ? start + dur : 0);
 }
 
-bool App::sponsorActive() const {
-    return player_ && player_->status() == player::Status::Playing && Settings::get().sponsorBlockEnabled &&
-           sponsor_.segmentCount() > 0;
-}
-
-void App::sponsorTick() {
-    sponsor_.enabled = Settings::get().sponsorBlockEnabled;   // toggle takes effect immediately
-    if (!player_ || player_->status() != player::Status::Playing) return;
-    if (together::guest()) return;   // listen together: the host's skips arrive as its position
-    const auto m = player_->currentMatch();
-    if (!m || m->videoId != sponsor_.videoId()) return;       // offline file / resolving / not synced yet
-    const int64_t pos = player_->positionMs();
-    const auto target = sponsor_.check(pos);
-    if (!target) return;
-    // Player::seek clamps to durationMs()-250. Never seek backwards: landing before the segment would re-arm it
-    // and replay the same stretch forever (engine duration may still be the shorter catalog hint).
-    if (std::min<int64_t>(*target + 50, player_->durationMs() - 250) <= pos) return;
-    const auto* seg = sponsor_.lastSkipped();                  // read before seek(): seek() fires onChanged
-    const std::string cat = seg ? seg->category : std::string{};
-    player_->seek(*target + 50);
-    toast(cat == "music_offtopic" ? tr(L"Müzik dışı bölüm atlandı")
-          : cat == "sponsor"      ? tr(L"Sponsor bölümü atlandı")
-          : cat == "selfpromo"    ? tr(L"Tanıtım bölümü atlandı")
-          : cat == "interaction"  ? tr(L"Abone ol hatırlatması atlandı")
-                                  : tr(L"Konu dışı bölüm atlandı"));
-}
-
 void App::syncAccent(const catalog::Track& t) {
     const auto& s = Settings::get();
     if (s.accentMode == AccentMode::Fixed) {
@@ -1172,7 +1092,6 @@ bool App::handleKey(const ui::KeyEvent& e) {
     if (!inText) {
         switch (e.vk) {
         case VK_ESCAPE:
-            if (preview::handleEscape()) return true;   // a song preview (menu / key) stops first
             if (shell_->nowPlaying()) {
                 shell_->setNowPlaying(false);
                 return true;
@@ -1283,8 +1202,10 @@ void App::housekeeping() {
     auto& s = Settings::get();
     if (s.consumeDirty()) s.save();
     ctx().library.saveIfDirty();
+#ifndef _WIN32
     ctx().downloads.tick();          // pump the download queue
     ctx().downloads.saveIfDirty();
+#endif
     // Sleep timer (2 s resolution is plenty).
     if (auto& c = ctx(); c.sleepDeadlineMs > 0 && steadyMs() >= c.sleepDeadlineMs) {
         c.sleepDeadlineMs = 0;
@@ -1292,9 +1213,10 @@ void App::housekeeping() {
         toast(tr(L"Uyku zamanlayıcı: çalma durduruldu"), false, true);
         if (player_ && player_->onChanged) player_->onChanged();
     }
+#ifndef _WIN32
     if (matcher_) matcher_->flush();
-    // The song cache's index: plays and SponsorBlock data only mark it (written on a worker).
     if (audioCache_ && audioCache_->dirty()) background(Priority::Low, [cache = audioCache_.get()] { cache->flush(); });
+#endif
     if (session_) session_->maybeRefresh();
     // Dev: --open-link, once a saved Spotify session has finished connecting (its login re-applies the start route) or
     // waits offline for its next try.
@@ -1598,21 +1520,14 @@ void App::syncThumbBar() {
 }
 
 double App::syncAccentIcons() {
-    constexpr double kMinInterval = 400;
-    const auto requested = gfx::Theme::get().requestedAccent();
-    const auto byte = [](float v) { return static_cast<uint32_t>(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
-    const uint32_t rgb = requested ? (byte(requested->r) << 16) | (byte(requested->g) << 8) | byte(requested->b)
-                                   : winshell::kLogoAccent;
+    // Album-art accents are a UI choice; app, taskbar and tray identities keep the brand color.
+    constexpr uint32_t rgb = winshell::kLogoAccent;
     if (rgb == iconRgb_) return 1e300;
-    const double now = ui::frame::realNow();
-    if (now < iconsAt_ + kMinInterval) return iconsAt_ + kMinInterval;
-    iconsAt_ = now;
     iconRgb_ = rgb;
 #ifdef _WIN32
     if (windowIcon_) windowIcon_->apply(rgb);
 #endif
     if (tray_) tray_->setAccent(rgb);
-    ST_LOG_DEBUG("app", "icons in accent #{:06X}", rgb);
     return 1e300;
 }
 
@@ -1652,9 +1567,13 @@ void App::persist() {
     if (mini_ && options_.screenshotAfterMs <= 0) mini_->savePosition();
     if (player_) player_->saveSession();
     ctx().library.saveIfDirty(/*now=*/true);
+#ifndef _WIN32
     ctx().downloads.saveIfDirty(/*now=*/true);
+#endif
+#ifndef _WIN32
     if (matcher_) matcher_->flush();
     if (audioCache_) audioCache_->flush();
+#endif
     for (auto& hook : ctx().persistHooks) hook();
     Settings::get().save();
 }
@@ -1663,7 +1582,6 @@ int App::run() {
     const double start = ui::frame::realNow();
     double nextHousekeeping = start + 2000;
     double nextSmtc = start + 1000;   // SMTC timeline refresh while playing
-    double nextSponsor = start;       // SponsorBlock check, 4x per second while playing
     bool shot = false;
     bool themeSwitched = options_.themeSwitchAtMs <= 0;
     bool toasted = options_.toastAtMs <= 0 || options_.toastText.empty();
@@ -1703,10 +1621,7 @@ int App::run() {
             syncThumbBar();   // taskbar progress (unchanged values cost nothing)
             nextSmtc = now + 1000;
         }
-        if (now >= nextSponsor) {
-            sponsorTick();
-            nextSponsor = now + 250;
-        }
+
         const double iconsWake = syncAccentIcons();
         if (hoverAt && now - start >= hoverAt->second) {   // dev: SHADETUBE_HOVER_AT
             window_->simulateHover(hoverAt->first);
@@ -1768,7 +1683,6 @@ int App::run() {
         if (mini_) wake = std::min(wake, mini_->window()->nextWakeMs());
         for (size_t i = 2; i < windowCount; ++i) wake = std::min(wake, windows[i]->nextWakeMs());
         if (player_ && player_->isPlaying()) wake = std::min(wake, nextSmtc);   // paused: idle stays 0% CPU
-        if (sponsorActive()) wake = std::min(wake, nextSponsor);
         wake = std::min(wake, iconsWake);
         if (hoverAt) wake = std::min(wake, start + hoverAt->second);
         if (options_.screenshotAfterMs > 0 && !shot) wake = std::min(wake, start + options_.screenshotAfterMs);
@@ -1781,7 +1695,6 @@ int App::run() {
         // app's next scheduled work.
         double wake = nextHousekeeping;
         if (player_ && player_->isPlaying()) wake = std::min(wake, nextSmtc);   // paused: idle stays 0% CPU
-        if (sponsorActive()) wake = std::min(wake, nextSponsor);
         wake = std::min(wake, iconsWake);
         if (hoverAt) wake = std::min(wake, start + hoverAt->second);
         if (options_.screenshotAfterMs > 0 && !shot) wake = std::min(wake, start + options_.screenshotAfterMs);

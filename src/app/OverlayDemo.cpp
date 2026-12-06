@@ -141,7 +141,11 @@ void run(const Step& s) {
     } else if (s.action == "cookielogin") {
         accounts::signInWithCookie(toWide(s.arg));             // "Ya da çerezle giriş yap" with this text pasted
     } else if (s.action == "matchpicker") {
-        if (ctx().showMatchPicker) ctx().showMatchPicker(sampleTrack());   // "Yanlış eşleşme mi?"
+#ifndef _WIN32
+        if (ctx().showMatchPicker) ctx().showMatchPicker(sampleTrack());
+#else
+        ST_LOG_WARN("overlaydemo", "match picker is not part of the Spotify Desktop build");
+#endif
     } else if (s.action == "blendcreate") {
         blends::create();                                      // the Blend consent dialog
     } else if (s.action == "blendjoin") {

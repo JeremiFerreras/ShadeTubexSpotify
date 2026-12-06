@@ -16,7 +16,6 @@
 #include "ui/Layout.h"
 #include "ui/Micro.h"
 #include "ui/Window.h"
-#include "ytmusic/YtMusic.h"
 
 #include <YoutubeExplode/Exceptions.hpp>
 
@@ -38,7 +37,6 @@ using gfx::ComPtr;
 
 constexpr size_t kMaxHits = 8;
 constexpr size_t kMusicBrainzLookups = 4;
-constexpr const char* kSourceYtm = "ytmusic";
 
 // One lookup of a song in the active catalog: its tracks for "<title> <artist>", the first that is the same song.
 // nullopt = the catalog has none; a failed request (offline, MusicBrainz busy) throws LookupFailed.
@@ -49,8 +47,6 @@ std::optional<catalog::Track> lookup(spotify::Api* api, const lyrics::LyricMatch
     try {
         if (api) {
             tracks = api->searchMore(spotify::SearchKind::Tracks, title + " " + m.mainArtist, 0, 10, ct).results.tracks;
-        } else if (source::ytmCatalog()) {
-            tracks = ytm::searchKind(title + " " + m.mainArtist, ytm::SearchKind::Songs, ct).tracks;
         } else {
             const std::string q = "recording:\"" + mb::detail::luceneEscape(title) + "\" AND artist:\"" +
                                   mb::detail::luceneEscape(m.mainArtist) + "\"";
@@ -83,7 +79,7 @@ catalog::Track sourceTrack(const lyrics::LyricMatch& m) {
 std::string cacheKey(const std::wstring& q) {
     std::wstring folded = foldForSearch(q);
     folded.erase(std::unique(folded.begin(), folded.end(), [](wchar_t a, wchar_t b) { return a == L' ' && b == L' '; }), folded.end());
-    return (source::loggedIn() ? "spotify|" : source::ytmMode() ? "ytm|" : "mb|") + toUtf8(folded);
+    return (source::loggedIn() ? "spotify|" : "mb|") + toUtf8(folded);
 }
 
 struct Cached {
@@ -236,43 +232,19 @@ Answer search(const std::string& query, const CT& ct) {
         ST_LOG_INFO("lyricsearch", "genius: {} songs", out.hits.size());
         return out;
     }
-    // Genius can't be asked: YouTube Music's song search, which knows lyrics too (no line to show). Its songs are the
-    // catalog's own when YouTube Music is the catalog (resolve()).
-    try {
-        const auto r = ytm::searchKind(query, ytm::SearchKind::Songs, ct);
-        out.source = kSourceYtm;
-        for (size_t i = 0; i < r.tracks.size() && i < 5; ++i) {
-            Hit h;
-            h.track = r.tracks[i];
-            h.match.title = r.tracks[i].name;
-            h.match.mainArtist = r.tracks[i].artists.empty() ? std::string() : r.tracks[i].artists[0].name;
-            h.match.artist = r.tracks[i].artistLine();
-            if (const auto* img = catalog::pickImage(r.tracks[i].album.images, 300)) h.match.imageUrl = img->url;
-            h.match.source = kSourceYtm;
-            out.hits.push_back(std::move(h));
-        }
-        ST_LOG_INFO("lyricsearch", "youtube music fallback: {} songs", out.hits.size());
-    } catch (const YoutubeExplode::Exceptions::OperationCanceledException&) {
-        throw;
-    } catch (const std::exception& e) {
-        ST_LOG_WARN("lyricsearch", "youtube music fallback failed: {}", e.what());
-        out.failed = true;
-    }
+    // There is no compatible lyric-fragment search fallback in the Spotify Desktop build.
+    out.failed = true;
+    ST_LOG_WARN("lyricsearch", "Genius search unavailable and no compatible lyrics fallback exists");
     return out;
 }
 
 void resolve(spotify::Api* api, Answer& a, const CT& ct) {
-    const bool ytmCatalog = !api && source::ytmCatalog();
-    const bool mb = !api && !ytmCatalog;
+    const bool mb = !api;
     std::vector<std::pair<size_t, std::future<std::optional<catalog::Track>>>> lookups;
     size_t asked = 0;
     for (size_t i = 0; i < a.hits.size(); ++i) {
         Hit& h = a.hits[i];
         if (h.state != Hit::State::Pending) continue;
-        if (ytmCatalog && h.match.source == kSourceYtm) {   // the fallback's songs are YouTube Music's own
-            h.state = Hit::State::Found;
-            continue;
-        }
         if (mb && asked >= kMusicBrainzLookups) {
             h.state = Hit::State::NotLooked;
             h.track = sourceTrack(h.match);
@@ -335,7 +307,7 @@ void addResults(ui::Column* c, const std::wstring& query, const Answer& a, const
         p->setTone(MessagePanel::Tone::Offline);
         return;
     }
-    const std::wstring sourceLabel = a.source == lyrics::kSourceGenius ? L"GENIUS" : L"YOUTUBE MUSIC";
+    const std::wstring sourceLabel = L"GENIUS";
     c->add<SectionHeader>(tr(L"Sözlerde geçenler"), toUpperTr(tr(L"Kaynak")) + L" · " + sourceLabel);
     if (a.hits.empty()) {
         auto* p = c->add<MessagePanel>("lyrics", tr(L"Bu sözlerle bir şarkı bulunamadı"),
@@ -364,12 +336,6 @@ void addResults(ui::Column* c, const std::wstring& query, const Answer& a, const
             };
         }
         nav(list->add<HitRow>(h, std::move(open)));
-    }
-    if (a.source != lyrics::kSourceGenius) {
-        auto* note = c->add<ui::Label>(tr(L"Genius'a şu an ulaşılamadığı için YouTube Music'in aramasıyla bulundu; eşleşen dize gösterilemiyor."),
-                                       type::caption, ui::Tone::Tertiary);
-        note->setWrap(true);
-        c->setSpacingBefore(note, 12);
     }
 }
 

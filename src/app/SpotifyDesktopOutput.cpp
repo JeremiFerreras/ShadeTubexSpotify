@@ -494,84 +494,27 @@ bool decodeLoopbackMono(const BYTE* input, UINT32 frames, const WAVEFORMATEX* fo
 }
 
 
-    if (!format) return false;
-    if (format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
-        isFloat = true;
-        return true;
-    }
-    if (format->wFormatTag == WAVE_FORMAT_PCM) {
-        isFloat = false;
-        return true;
-    }
-    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-        format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
-        const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
-        if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) {
-            isFloat = true;
-            return true;
-        }
-        if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_PCM)) {
-            isFloat = false;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool decodeLoopbackMono(const BYTE* input, UINT32 frames, const WAVEFORMATEX* format, std::vector<float>& mono) {
-    if (!input || !format || format->nChannels == 0 || format->nBlockAlign == 0) return false;
-    bool isFloat = false;
-    if (!loopbackFormatIsFloat(format, isFloat)) return false;
-
-    const WORD bits = format->wBitsPerSample;
-    const size_t bytesPerSample = (bits + 7u) / 8u;
-    if (bytesPerSample == 0 || bytesPerSample * format->nChannels > format->nBlockAlign) return false;
-    if (isFloat ? (bits != 32 && bits != 64) : (bits != 8 && bits != 16 && bits != 24 && bits != 32))
-        return false;
-
-    mono.resize(frames);
-    for (UINT32 frame = 0; frame < frames; ++frame) {
-        const BYTE* row = input + static_cast<size_t>(frame) * format->nBlockAlign;
-        double sum = 0.0;
-        for (WORD channel = 0; channel < format->nChannels; ++channel) {
-            const BYTE* sample = row + static_cast<size_t>(channel) * bytesPerSample;
-            double value = 0.0;
-            if (isFloat && bits == 32) {
-                float v = 0.f;
-                std::memcpy(&v, sample, sizeof(v));
-                value = std::isfinite(v) ? v : 0.0;
-            } else if (isFloat && bits == 64) {
-                double v = 0.0;
-                std::memcpy(&v, sample, sizeof(v));
-                value = std::isfinite(v) ? v : 0.0;
-            } else if (bits == 8) {
-                value = (static_cast<int>(sample[0]) - 128) / 128.0;
-            } else if (bits == 16) {
-                int16_t v = 0;
-                std::memcpy(&v, sample, sizeof(v));
-                value = static_cast<double>(v) / 32768.0;
-            } else if (bits == 24) {
-                uint32_t raw = static_cast<uint32_t>(sample[0]) |
-                               (static_cast<uint32_t>(sample[1]) << 8) |
-                               (static_cast<uint32_t>(sample[2]) << 16);
-                const int32_t v = (raw & 0x800000u) ? static_cast<int32_t>(raw | 0xff000000u)
-                                                     : static_cast<int32_t>(raw);
-                value = static_cast<double>(v) / 8388608.0;
-            } else {
-                int32_t v = 0;
-                std::memcpy(&v, sample, sizeof(v));
-                value = static_cast<double>(v) / 2147483648.0;
-            }
-            sum += value;
-        }
-        mono[frame] = static_cast<float>(std::clamp(sum / format->nChannels, -1.0, 1.0));
-    }
-    return true;
-}
-
 } // namespace
 
 SpotifyDesktopOutput::SpotifyDesktopOutput(float initialVolume) : volume_(std::clamp(initialVolume, 0.f, 1.f)) {
+    // Window hiding must not wait behind asynchronous GSMTC calls in the media-session worker.
+    windowHider_ = std::jthread([this](std::stop_token stop) {
+        std::mutex waitMutex;
+        std::unique_lock lock(waitMutex);
+        uint64_t observedGeneration = hideWakeGeneration_.load(std::memory_order_acquire);
+        while (!stop.stop_requested()) {
+            const bool urgent = GetTickCount64() < hideWindowsUntilMs_.load(std::memory_order_acquire);
+            lock.unlock();
+            hideSpotifyWindows();
+            lock.lock();
+            const auto delay = urgent ? std::chrono::milliseconds(50) : std::chrono::milliseconds(500);
+            windowHideWake_.wait_for(lock, delay, [&] {
+                return stop.stop_requested() ||
+                       hideWakeGeneration_.load(std::memory_order_acquire) != observedGeneration;
+            });
+            observedGeneration = hideWakeGeneration_.load(std::memory_order_acquire);
+        }
+    });
     worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
 }
 
@@ -594,6 +537,11 @@ SpotifyDesktopOutput::~SpotifyDesktopOutput() {
         worker_.request_stop();
         wake_.notify_all();
         worker_.join();
+    }
+    if (windowHider_.joinable()) {
+        windowHider_.request_stop();
+        windowHideWake_.notify_all();
+        windowHider_.join();
     }
 }
 
@@ -720,6 +668,8 @@ void SpotifyDesktopOutput::open(const audio::StreamSource& source, const catalog
     // URI activation may restore the already-running Spotify window even when ShellExecute is
     // passed SW_HIDE. Keep hiding its top-level window for a short hand-off window after activation.
     hideWindowsUntilMs_.store(GetTickCount64() + 12'000, std::memory_order_release);
+    hideWakeGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    windowHideWake_.notify_all();
     const std::wstring targetUri = toWide(uri);
     const HINSTANCE result = ShellExecuteW(nullptr, L"open", targetUri.c_str(), nullptr, nullptr, SW_HIDE);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
@@ -756,11 +706,13 @@ void SpotifyDesktopOutput::pause() { enqueue({CommandType::Pause, 0}); }
 
 void SpotifyDesktopOutput::stop() {
     const uint64_t oldTag = tag_.exchange(0, std::memory_order_acq_rel);
-    playing_.store(false, std::memory_order_relaxed);
-    positionBaseMs_.store(0, std::memory_order_relaxed);
-    durationMs_.store(0, std::memory_order_relaxed);
     {
         std::lock_guard lock(mutex_);
+        // Keep the position, its timestamp and playing flag as one coherent snapshot for the lyrics clock.
+        playing_.store(false, std::memory_order_relaxed);
+        positionBaseMs_.store(0, std::memory_order_relaxed);
+        positionAt_ = std::chrono::steady_clock::now();
+        durationMs_.store(0, std::memory_order_relaxed);
         request_.reset();
         commands_.clear();
         // A Stop with no active ShadeTube tag must not pause an independently started Spotify session.
@@ -792,16 +744,15 @@ uint64_t SpotifyDesktopOutput::currentTag() const {
 }
 
 int64_t SpotifyDesktopOutput::positionMs() const {
+    // Read the position, timestamp and playback flag from one coherent poll snapshot.
+    std::lock_guard lock(mutex_);
     int64_t position = positionBaseMs_.load(std::memory_order_relaxed);
-    if (!playing_.load(std::memory_order_relaxed)) return position;
-    std::chrono::steady_clock::time_point at;
-    {
-        std::lock_guard lock(mutex_);
-        at = positionAt_;
+    if (playing_.load(std::memory_order_relaxed)) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - positionAt_).count();
+        position += std::max<int64_t>(0, elapsed);
     }
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - at).count();
     const int64_t duration = durationMs_.load(std::memory_order_relaxed);
-    position += std::max<int64_t>(0, elapsed);
     return duration > 0 ? std::min(position, duration) : position;
 }
 
@@ -1017,11 +968,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         ST_LOG_INFO("spotify-desktop", "reusing the existing Spotify process");
     }
     hideWindowsUntilMs_.store(GetTickCount64() + 8'000, std::memory_order_release);
+    hideWakeGeneration_.fetch_add(1, std::memory_order_acq_rel);
+    windowHideWake_.notify_all();
 
     wm::GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
     auto nextManagerAttempt = std::chrono::steady_clock::time_point{};
     auto nextVolumeApply = std::chrono::steady_clock::time_point{};
-    auto nextWindowHide = std::chrono::steady_clock::time_point{};
     auto nextModesRetry = std::chrono::steady_clock::time_point{};
     auto endCandidateAt = std::chrono::steady_clock::time_point{};
     uint64_t appliedModesGeneration = 0;
@@ -1083,13 +1035,6 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         bool captureShouldRun = false;
 
         const auto now = std::chrono::steady_clock::now();
-        // Keep Spotify's UI hidden throughout playback. Spotify can restore its top-level window
-        // after URI activation, after an update, or when its own process recreates the window.
-        const bool hideFast = GetTickCount64() < hideWindowsUntilMs_.load(std::memory_order_acquire);
-        if (hideFast || now >= nextWindowHide) {
-            hideSpotifyWindows();
-            nextWindowHide = now + (hideFast ? std::chrono::milliseconds(50) : std::chrono::milliseconds(500));
-        }
         if (!manager && now >= nextManagerAttempt) {
             try {
                 manager = wm::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
@@ -1141,6 +1086,15 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 // while the URI launch is still switching away from the song that was playing.
                 const auto properties = session.TryGetMediaPropertiesAsync().get();
                 const auto timeline = session.GetTimelineProperties();
+                const auto timelineReadAt = std::chrono::steady_clock::now();
+                // GSMTC Position is current as of LastUpdatedTime, not as of this polling pass.
+                auto timelineAge = winrt::clock::now() - timeline.LastUpdatedTime();
+                if (timelineAge < winrt::clock::duration::zero()) timelineAge = winrt::clock::duration::zero();
+                const auto maxTimelineAge =
+                    std::chrono::duration_cast<winrt::clock::duration>(std::chrono::seconds(10));
+                timelineAge = std::min(timelineAge, maxTimelineAge);
+                const auto timelineSampleAt = timelineReadAt -
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(timelineAge);
                 const auto playback = session.GetPlaybackInfo();
                 const std::string title = winrt::to_string(properties.Title());
                 const std::string artist = winrt::to_string(properties.Artist());
@@ -1169,12 +1123,14 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 const int64_t position = std::max<int64_t>(0, (timeline.Position() - timeline.StartTime()).count() / 10000);
                 const int64_t duration = std::max<int64_t>(
                     0, (timeline.EndTime() - timeline.StartTime()).count() / 10000);
-                bool isPlaying =
+                const bool wasPlayingAtTimelineSample =
                     playback.PlaybackStatus() == wm::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                bool isPlaying = wasPlayingAtTimelineSample;
 
                 if (request && !requestActive) commands.clear();
 
                 bool justConfirmed = false;
+                bool positionWasExplicitlySet = false;
                 int64_t publishedPosition = position;
                 if (requestActive && matchesTrack(request->title, request->artist, request->album, title, artist, album)) {
                     if (confirmedGeneration != request->generation) {
@@ -1185,6 +1141,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                         lastDuration = duration > 0 ? duration : request->durationMs;
                         endCandidateAt = {};
                         publishedPosition = request->startMs;
+                        positionWasExplicitlySet = true;
                         if (request->startMs > 0)
                             (void)session.TryChangePlaybackPositionAsync(request->startMs * 10000).get();
                         if (request->autoplay && !isPlaying)
@@ -1265,8 +1222,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                             (void)session.TrySkipPreviousAsync().get();
                             break;
                         case CommandType::Seek:
-                            if (session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get())
+                            if (session.TryChangePlaybackPositionAsync(command.positionMs * 10000).get()) {
                                 publishedPosition = command.positionMs;
+                                positionWasExplicitlySet = true;
+                            }
                             break;
                         }
                     }
@@ -1275,13 +1234,19 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 }
 
                 if (requestActive && confirmedGeneration == request->generation) {
-                    positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                    const auto positionAnchorAt = std::chrono::steady_clock::now();
+                    if (!positionWasExplicitlySet && wasPlayingAtTimelineSample) {
+                        const auto sampleAge = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            positionAnchorAt - timelineSampleAt).count();
+                        publishedPosition += std::max<int64_t>(0, sampleAge);
+                    }
                     durationMs_.store(duration > 0 ? duration : request->durationMs, std::memory_order_relaxed);
                     {
                         std::lock_guard lock(mutex_);
-                        positionAt_ = std::chrono::steady_clock::now();
+                        positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                        positionAt_ = positionAnchorAt;
+                        playing_.store(isPlaying, std::memory_order_relaxed);
                     }
-                    playing_.store(isPlaying, std::memory_order_relaxed);
                     captureShouldRun = isPlaying &&
                         visualizerCaptureRequested_.load(std::memory_order_acquire);
 
@@ -1298,7 +1263,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     lastDuration = duration > 0 ? duration : request->durationMs;
                 } else {
                     // Never expose the previous Spotify song's timeline as the newly requested one.
-                    playing_.store(false, std::memory_order_relaxed);
+                    {
+                        std::lock_guard lock(mutex_);
+                        playing_.store(false, std::memory_order_relaxed);
+                    }
                     if (!requestActive) lastPublishedState_ = -1;
                 }
 
@@ -1335,7 +1303,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 pendingCommands = std::move(commands);
             }
 
-            playing_.store(false, std::memory_order_relaxed);
+            {
+                std::lock_guard lock(mutex_);
+                playing_.store(false, std::memory_order_relaxed);
+            }
             if (request && request->tag == tag_.load(std::memory_order_acquire) &&
                 confirmedGeneration != request->generation &&
                 now - request->openedAt > std::chrono::seconds(60) &&

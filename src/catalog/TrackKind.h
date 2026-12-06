@@ -6,6 +6,11 @@
 
 namespace st::catalog {
 
+inline constexpr std::string_view kRadioIdPrefix = "radio:";
+inline bool isRadioId(std::string_view trackId) {
+    return trackId.size() > kRadioIdPrefix.size() && trackId.starts_with(kRadioIdPrefix);
+}
+
 inline constexpr std::string_view kPodcastIdPrefix = "podcast:";
 
 inline bool isPodcastId(std::string_view trackId) {

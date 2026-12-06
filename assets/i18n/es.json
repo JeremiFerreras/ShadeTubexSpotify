@@ -3241,5 +3241,7 @@
   "Kulaklıkta tamamen sola ya da sağa kaydırılmış sesleri (eski stereo kayıtlarda sık görülür) doğallaştırır, kulağı yormaz: her kanalın baslarından biraz, hoparlörden dinler gibi az gecikmeyle öbür kulağa da verilir. Ortadaki sesler değişmez. Hafif en az değiştireni, Güçlü hoparlöre en yakın olanıdır; hoparlörle dinlerken gerekmez.": "Hace que los sonidos situados del todo a la izquierda o a la derecha (frecuentes en grabaciones estéreo antiguas) suenen naturales con auriculares y cansen menos: un poco de los graves de cada canal llega también al otro oído, con un ligero retardo, como desde unos altavoces. Los sonidos del centro no cambian. Suave es el que menos cambia, Fuerte el más parecido a unos altavoces; no hace falta si escuchas por altavoces.",
   "Spotify Desktop plays audio. Setup installs it if missing. Sign in in both apps. Windows trusts ShadeTube for media controls on this account.": "Spotify Desktop reproduce el audio. El instalador lo añade si falta. Inicia sesión en ambas aplicaciones. Windows confía en ShadeTube para controlar el audio de esta cuenta.",
   "Downloading and installing Spotify Desktop": "Descargando e instalando Spotify Desktop",
-  "Windows media controls and shortcuts": "Control multimedia de Windows y accesos directos"
+  "Windows media controls and shortcuts": "Control multimedia de Windows y accesos directos",
+  "Spotify kitaplığın, çalma listelerin ve aramaların burada.": "Aquí están tu biblioteca de Spotify, tus listas y tus búsquedas.",
+  "Seçtiğin Spotify şarkıları resmi Spotify uygulamasında çalınır.": "Las canciones de Spotify que selecciones se reproducen directamente en la aplicación oficial de Spotify para escritorio."
 }

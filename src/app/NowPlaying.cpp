@@ -223,8 +223,7 @@ NowPlayingView::NowPlayingView()
     elapsed_.setOptions(right);
 
     // ---- controls (the player bar's, in the same order for the keyboard) ----
-    // Tab order follows the reading order: the heart beside the title, "Yanlış eşleşme?" under it, then the seek row, the
-    // transport and the utilities.
+    // Tab order follows the reading order: the heart beside the title, then the seek row, transport and utilities.
     heart_ = add<Button>(ButtonKind::Icon, L"", "heart");
     heart_->setTooltip(commands::keyTip(tr(L"Beğen"), "like"));
     heart_->setHeart("heart", "heart-filled");   // the like feedback (ui::HeartPop), as in the player bar
@@ -238,12 +237,9 @@ NowPlayingView::NowPlayingView()
         }
         syncControls();
     };
-    // "Yanlış eşleşme?" under the title: painted by this view, a Tab stop through its proxy (no tooltip: its text is
-    // on screen).
+    // The legacy match picker is not part of the Spotify Desktop build.
     matchFocus_ = add<ui::FocusProxy>();
-    matchFocus_->onActivateFn = [] {
-        if (const auto* t = ctx().player ? ctx().player->current() : nullptr; t && ctx().showMatchPicker) ctx().showMatchPicker(*t);
-    };
+    matchFocus_->onActivateFn = [] {};
     matchFocus_->setVisible(false);
     seek_ = add<ui::Slider>(ui::Slider::Look::Wave);
     seek_->hitPadding = 6;
@@ -1133,7 +1129,7 @@ void NowPlayingView::paintLyrics(Canvas& c, const Rect& r) {
     const float labelY = r.y + 16;
     const float labelRight = toolbarBelow_ ? toolbarLeft_ - 12 : r.right();
     const float avail = std::max(40.f, labelRight - r.x);
-    // "Yanlış sözler mi?" right after the label (app/LyricsPicker), like "Yanlış eşleşme?" under the title; the label
+    // "Yanlış sözler mi?" right after the label (app/LyricsPicker); the label
     // gives way when the row is short.
     pickerRect_ = {};
     const bool lyricsShown = state_ == LyricsState::Synced || state_ == LyricsState::Plain || state_ == LyricsState::Instrumental;
@@ -1933,7 +1929,7 @@ void NowPlayingView::paintTrack(Canvas& c) {
     // The match line (changes in place).
     const float y = metaRect_.y;
     if (radio::isStationId(t->id)) {
-        // "CANLI" + the stream's codec / bitrate; nothing was matched, so no "Yanlış eşleşme?".
+        // "CANLI" + the stream's codec / bitrate.
         const float bw = drawLiveBadge(c, {metaRect_.x, metaRect_.cy()}, p->isPlaying());
         if (const auto* s = radio::store().find(radio::uuidOf(t->id)))
             c.text(toWide(radio::codecBadge(*s)), type::monoMeta, {metaRect_.x + bw + 12, y, metaRect_.w - bw - 12, metaRect_.h}, label,
@@ -1944,26 +1940,12 @@ void NowPlayingView::paintTrack(Canvas& c) {
         c.text(meta_, metaRect_, label, gfx::VAlign::Center);
         matchRect_ = {};
     } else {
-        // Like Spotube, no stream / source wording: the duration and how sure the match is, next to "Yanlış eşleşme?".
-        // A smart shuffle / "Geliştir" recommendation says so first.
+        // Spotify Desktop shows the track duration and, when applicable, its smart-shuffle recommendation badge.
         const float mx = t->recommended ? metaRect_.x + smartshuffle::drawBadge(c, metaRect_.x, metaRect_.cy()) + 10 : metaRect_.x;
-        std::wstring meta = ui::formatDuration(p->durationMs());
-        if (auto m = p->currentMatch()) {
-            const int pct = static_cast<int>(std::round(std::clamp(m->score, 0.0, 100.0)));
-            meta = i18n::format(tr(L"{} · EŞLEŞME %{}"), {meta, std::to_wstring(pct)});   // "03:42 · EŞLEŞME %87"
-        }
-        meta_.setText(meta);
+        meta_.setText(ui::formatDuration(p->durationMs()));
         const float mw = std::ceil(meta_.measure().w);
         c.text(meta_, {mx, y, mw + 1, metaRect_.h}, label, gfx::VAlign::Center);
         matchRect_ = {};
-        if (t->id.rfind("local:", 0) != 0) {   // the user's own file: nothing was matched
-            const std::wstring wrongMatch = tr(L"Yanlış eşleşme?");
-            auto wl = gfx::makeLayout(wrongMatch, type::caption, 400);
-            const gfx::TextMetrics wm = gfx::textMetrics(wl.Get());
-            matchRect_ = {mx + mw + 14, y - 1, std::ceil(wm.widthIncludingTrailingWhitespace) + 4, metaRect_.h + 2};
-            c.text(wrongMatch, type::caption, matchRect_, hoverMatch_ ? accent().base : col.fgSecondary, gfx::TextAlign::Leading,
-                   gfx::VAlign::Center);
-        }
     }
     matchFocus_->place(matchRect_);
     // Times beside the wave: elapsed (fg.secondary) and total; a live stream has none (the "CANLI" badge says it).
@@ -2129,10 +2111,6 @@ bool NowPlayingView::onMouseDown(const ui::MouseEvent& e) {
     }
     if (titleRect_.contains(lp)) {
         openTitle();
-        return true;
-    }
-    if (matchRect_.contains(lp)) {
-        if (ctx().showMatchPicker) ctx().showMatchPicker(*t);
         return true;
     }
     if (shownTab_ == Tab::About) {

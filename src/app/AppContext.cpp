@@ -5,21 +5,29 @@
 #include "app/ContentFilterUi.h"
 #include "app/CreditsUi.h"
 #include "app/SongInfoUi.h"
+#ifndef _WIN32
 #include "app/DownloadSync.h"
-#include "app/InternetRadio.h"
+#endif
+#ifndef _WIN32
 #include "app/LocalLibrary.h"
+#endif
 #include "app/PlaylistEditing.h"
+#ifndef _WIN32
 #include "app/PodcastUi.h"
+#endif
 #include "app/Radio.h"
 #include "app/Router.h"
 #include "app/Shell.h"
 #include "app/SmartShuffle.h"
 #include "app/Snooze.h"
 #include "app/Source.h"
+#ifndef _WIN32
 #include "app/Stations.h"
-#include "app/Preview.h"
+#endif
 #include "app/SystemOpen.h"
+#ifndef _WIN32
 #include "app/TagEditor.h"
+#endif
 #include "catalog/TrackKind.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -30,7 +38,6 @@
 #include "ui/Popups.h"
 #include "ui/TextBox.h"
 #include "ui/Window.h"
-#include "ytmusic/Parse.h"
 
 #ifdef _WIN32
 #include <dwmapi.h>
@@ -212,7 +219,7 @@ bool Library::isLiked(const std::string& trackId) const {
 
 bool Library::canLike(const std::string& trackId) const {
     // Radio stations have their own favorites (app/InternetRadio), not Liked Songs; podcast episodes have none.
-    return !trackId.empty() && !radio::isStationId(trackId) && !catalog::isPodcastId(trackId) && (!source::loggedIn() || trackId.rfind("spotify:track:", 0) == 0);
+    return !trackId.empty() && !catalog::isRadioId(trackId) && !catalog::isPodcastId(trackId) && (!source::loggedIn() || trackId.rfind("spotify:track:", 0) == 0);
 }
 
 void Library::setLiked(const Track& t, bool liked) {
@@ -347,12 +354,38 @@ const std::vector<Track>* Library::playlistTracks(const std::string& id) const {
 
 static std::filesystem::path coverDir() { return paths::appData() / L"playlist-covers"; }
 
+#ifdef _WIN32
+// LocalLibrary.cpp is intentionally excluded from the Spotify Desktop Windows target.
+// Keep custom playlist covers readable without linking the legacy local-audio library.
+static std::string playlistCoverFileUrl(const std::wstring& path) {
+    std::string value = toUtf8(path);
+    std::replace(value.begin(), value.end(), '\\', '/');
+    std::string url = "file:///";
+    constexpr char hex[] = "0123456789ABCDEF";
+    for (const unsigned char c : value) {
+        const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                          (c >= '0' && c <= '9') || c == '/' || c == ':' ||
+                          c == '-' || c == '_' || c == '.' || c == '~';
+        if (safe) {
+            url.push_back(static_cast<char>(c));
+        } else {
+            url.push_back('%');
+            url.push_back(hex[c >> 4]);
+            url.push_back(hex[c & 15]);
+        }
+    }
+    return url;
+}
+#else
+static std::string playlistCoverFileUrl(const std::wstring& path) { return local::fileUrl(path); }
+#endif
+
 void Library::refreshPlaylistMeta(Playlist& p) {
     const auto& tracks = playlistTracks_[p.id];
     p.totalTracks = static_cast<int>(tracks.size());
     p.images.clear();
     if (auto c = covers_.find(p.id); c != covers_.end()) {   // the user's own picture
-        p.images.push_back({local::fileUrl(c->second), 0, 0});
+        p.images.push_back({playlistCoverFileUrl(c->second), 0, 0});
         return;
     }
     for (const auto& t : tracks) {
@@ -940,6 +973,7 @@ void showSleepTimerMenu(gfx::Point windowPos) {
     ui::Menu::open(ctx().window, windowPos, std::move(items));
 }
 
+#ifndef _WIN32
 // "Klasöre indir": a new download folder, then the existing ones.
 static std::vector<ui::MenuItem> downloadFolderItems(const std::vector<Track>& tracks) {
     std::vector<ui::MenuItem> items;
@@ -974,17 +1008,24 @@ void showDownloadFolderMenu(const std::vector<Track>& tracks, gfx::Point windowP
     ui::Menu::open(ctx().window, windowPos, downloadFolderItems(tracks));
 }
 
+#endif
+
 void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const std::string& playlistId,
                    const std::string& recommendKey, std::function<void(const std::vector<Track>&)> removeRows) {
     if (picked.empty()) return;
-    // Internet radio stations and podcast episodes are no songs: nothing to download here, match on YouTube, like,
-    // block or add to a playlist. A station or an episode gets its own menu; in a mixed selection they are left out.
+    // The Windows Spotify target does not expose local radio or podcast media types.
     std::vector<Track> tracks;
-    for (const auto& t : picked)
-        if (!radio::isStationId(t.id) && !catalog::isPodcastId(t.id)) tracks.push_back(t);
+    for (const auto& t : picked) {
+#ifndef _WIN32
+        if (!catalog::isRadioId(t.id) && !catalog::isPodcastId(t.id))
+#endif
+            tracks.push_back(t);
+    }
     if (tracks.empty()) {
+#ifndef _WIN32
         if (picked.size() == 1 && catalog::isPodcastId(picked.front().id)) showEpisodeMenu(picked.front(), windowPos);
         else if (picked.size() == 1) showStationMenu(picked.front(), windowPos);
+#endif
         return;
     }
     // Smart shuffle / "Geliştir": a recommendation can go into the list it was recommended for, or the suggestions can
@@ -1008,7 +1049,6 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         items.push_back({tr(L"Önerileri gösterme"), "close", L"", [recommendKey] { smartshuffle::stop(recommendKey); }});
         items.push_back(ui::MenuItem::sep());
     }
-    if (auto sample = preview::menuItem(tracks, windowPos)) items.push_back(std::move(*sample));   // song preview
     items.push_back({tr(L"Sonra çal"), "queue", L"", [tracks] {
                          for (auto it = tracks.rbegin(); it != tracks.rend(); ++it) ctx().player->playNext(*it);
                          toast(tr(L"Sıradaki olarak eklendi"));
@@ -1024,6 +1064,7 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         items.push_back(std::move(add));
     }
     items.push_back(ui::MenuItem::sep());
+#ifndef _WIN32
     // Local files (Yerel dosyalar) are already on disk: no download / YouTube source; one of them opens its folder.
     const auto isLocal = [](const Track& t) { return t.id.rfind("local:", 0) == 0; };
     std::vector<Track> downloadable;
@@ -1070,6 +1111,7 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         for (auto& it : sync::trackMenuItems(downloadable)) items.push_back(std::move(it));
         items.push_back(ui::MenuItem::sep());
     }
+#endif
     if (!many) {
         if (ctx().library.canLike(track.id)) {
             const bool liked = ctx().library.isLiked(track.id);
@@ -1084,22 +1126,19 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         if (!track.artists.empty() && !track.artists[0].id.empty())
             items.push_back({tr(L"Sanatçıya git"), "artist", L"",
                              [track] { ctx().router->navigate({RouteKind::Artist, track.artists[0].id}); }});
-        // The song radio: Spotify tracks, YouTube videos / YouTube Music songs (a local file / MusicBrainz recording
-        // has no seed).
-        if (radioAvailable() && (track.id.rfind("spotify:track:", 0) == 0 || ytm::isTrackId(track.id)) && !radioSeed(track.id).empty())
+        // Song radio is available only for Spotify catalog tracks.
+        if (radioAvailable() && track.id.rfind("spotify:track:", 0) == 0 && !radioSeed(track.id).empty())
             items.push_back({tr(L"Şarkı radyosu"), "wifi", L"", [track] { startRadio(track.id, toWide(track.name)); }});
+#ifndef _WIN32
         // The radio builder (app/Stations) with this song as its first pick.
         if (stations::canSeed(track))
             items.push_back({tr(L"Bununla radyo oluştur…"), "radio", L"", [track] { stations::openBuilder({}, stations::seedOf(track)); }});
+#endif
         // Who made it (app/CreditsUi): performers, writers, producers and the label.
         if (auto credits = creditsMenuItem(track)) items.push_back(std::move(*credits));
         if (auto info = songInfoMenuItem(track)) items.push_back(std::move(*info));
         items.push_back(ui::MenuItem::sep());
-        if (!isLocal(track))
-            items.push_back({tr(L"YouTube kaynağını değiştir"), "swap-match", L"", [track] {
-                                 if (ctx().showMatchPicker) ctx().showMatchPicker(track);
-                             }});
-        if ((!track.id.empty() && track.id.find(':') == std::string::npos) || (ytm::isTrackId(track.id) && source::ytmMode()))
+        if (!source::webLink("track", track.id).empty())
             items.push_back({source::copyLinkLabel(track.id), "link", L"", [track] {
                                  copyText(source::webLink("track", track.id));
                                  toast(tr(L"Bağlantı kopyalandı"));

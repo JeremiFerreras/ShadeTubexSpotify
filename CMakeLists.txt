@@ -167,8 +167,6 @@ set(ST_LINUX_spotify ON)
 
 set(ST_LINUX_youtube ON)
 
-set(ST_LINUX_ytmusic ON)
-
 set(ST_LINUX_audio ON)
 
 set(ST_LINUX_recognize ON)
@@ -196,7 +194,6 @@ st_add_module(catalog)
 st_add_module(musicbrainz)
 st_add_module(spotify)
 st_add_module(youtube)
-st_add_module(ytmusic)
 st_add_module(audio)
 st_add_module(recognize)
 st_add_module(lyrics)

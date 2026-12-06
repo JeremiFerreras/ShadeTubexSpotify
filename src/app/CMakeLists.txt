@@ -87,18 +87,25 @@ if(WIN32)
     set(ST_APP_MANIFEST "${CMAKE_CURRENT_BINARY_DIR}/ShadeTube.manifest")
 endif()
 
+# The Spotify Desktop Windows target has no access to decoded Spotify audio or local-audio analysis.
+# Keep catalog/rule-list APIs available with empty facts; the YouTube/local-file analyzer remains non-Windows only.
+if(WIN32)
+    set(ST_BPM_SOURCE BpmSpotify.cpp Bpm.h)
+else()
+    set(ST_BPM_SOURCE Bpm.cpp Bpm.h)
+endif()
+
 add_executable(ShadeTube WIN32
     main.cpp
     AboutSettings.cpp
     Accounts.cpp Accounts.h
-    AltSourceSettings.cpp
     App.cpp App.h
-    AudioSettings.cpp
-    AutoEq.cpp AutoEq.h
+    $<$<NOT:$<BOOL:${WIN32}>>:AudioSettings.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:AutoEq.cpp> AutoEq.h
     AppContext.cpp AppContext.h
     CatalogJson.cpp CatalogJson.h
     Blacklist.cpp Blacklist.h
-    Bpm.cpp Bpm.h
+    ${ST_BPM_SOURCE}
     BpmStore.cpp BpmStore.h
     ArtistPage.cpp
     BrowseModel.cpp BrowseModel.h
@@ -118,16 +125,17 @@ add_executable(ShadeTube WIN32
     CreditsUi.cpp CreditsUi.h
     DiscordRpc.cpp DiscordRpc.h
     Display.cpp Display.h
-    DownloadRecords.cpp DownloadRecords.h
-    Downloads.cpp Downloads.h
-    DownloadsPage.cpp
-    DownloadSync.cpp DownloadSync.h
+    $<$<NOT:$<BOOL:${WIN32}>>:DownloadRecords.cpp> DownloadRecords.h
+    $<$<NOT:$<BOOL:${WIN32}>>:Downloads.cpp> Downloads.h
+    $<$<NOT:$<BOOL:${WIN32}>>:DownloadsPage.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:DownloadSync.cpp> $<$<BOOL:${WIN32}>:DownloadSyncSpotify.cpp> DownloadSync.h
     DragDrop.cpp DragDrop.h
-    DroppedFiles.cpp DroppedFiles.h
+    $<$<NOT:$<BOOL:${WIN32}>>:DroppedFiles.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:DroppedFiles.h>
     Genres.cpp Genres.h                 # genres: keys, tag values, counts, the artist-genre store (standalone)
     GenreLookup.cpp GenreLookup.h
     HeaderCollapse.cpp HeaderCollapse.h
-    HeadphoneEqSettings.cpp HeadphoneEqSettings.h
+    $<$<NOT:$<BOOL:${WIN32}>>:HeadphoneEqSettings.cpp> HeadphoneEqSettings.h
     HistoryImport.cpp HistoryImport.h
     HomePage.cpp
     HomeWidgets.cpp HomeWidgets.h
@@ -146,12 +154,12 @@ add_executable(ShadeTube WIN32
     ListenStats.cpp ListenStats.h
     LinkOpener.cpp LinkOpener.h
     Links.cpp Links.h
-    LocalFilesPage.cpp
-    LocalLibrary.cpp LocalLibrary.h
+    $<$<NOT:$<BOOL:${WIN32}>>:LocalFilesPage.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:LocalLibrary.cpp> $<$<BOOL:${WIN32}>:LocalLibrarySpotify.cpp> LocalLibrary.h
     LoginWindow.cpp LoginWindow.h
     LyricsFullscreen.cpp LyricsFullscreen.h
     LyricsPicker.cpp LyricsPicker.h
-    MatchPicker.cpp MatchPicker.h
+    $<$<NOT:$<BOOL:${WIN32}>>:MatchPicker.cpp> MatchPicker.h
     LyricsRender.cpp LyricsRender.h
     LyricsRomanization.cpp LyricsRomanization.h
     LyricsService.cpp LyricsService.h
@@ -167,40 +175,41 @@ add_executable(ShadeTube WIN32
     PageTransition.cpp PageTransition.h
     Pages.h
     PlaybackSettings.cpp
-    Preview.cpp Preview.h
+    $<$<NOT:$<BOOL:${WIN32}>>:Preview.cpp> $<$<BOOL:${WIN32}>:PreviewSpotify.cpp> Preview.h
     QueueSwitcher.cpp QueueSwitcher.h   # several queues: the queue panel's picker, its dialogs, palette entries
     PreviewSession.cpp PreviewSession.h
     PlaylistDetails.cpp
     PlaylistEditing.cpp PlaylistEditing.h
     PlaylistIO.cpp PlaylistIO.h
-    PlaylistTransfer.cpp PlaylistTransfer.h
+    $<$<NOT:$<BOOL:${WIN32}>>:PlaylistTransfer.cpp>
+    $<$<BOOL:${WIN32}>:PlaylistTransferSpotify.cpp> PlaylistTransfer.h
     ServiceImport.cpp ServiceImport.h
-    CatalogMatch.cpp CatalogMatch.h
+    $<$<NOT:$<BOOL:${WIN32}>>:CatalogMatch.cpp> CatalogMatch.h
     Radio.cpp Radio.h
-    RadioPage.cpp
-    Recognition.cpp Recognition.h   # Şarkıyı tanı: the song -> a catalog track, recognized.json (standalone)
-    RecognizeUi.cpp Recognize.h     # Şarkıyı tanı: the dialog and its entry points
+    $<$<NOT:$<BOOL:${WIN32}>>:RadioPage.cpp> $<$<BOOL:${WIN32}>:StationsSpotify.cpp>
+    $<$<NOT:$<BOOL:${WIN32}>>:Recognition.cpp> Recognition.h # Şarkıyı tanı: the song -> a catalog track, recognized.json (standalone)
+    $<$<NOT:$<BOOL:${WIN32}>>:RecognizeUi.cpp> Recognize.h # Şarkıyı tanı: the dialog and its entry points
     RemoteApi.cpp RemoteApi.h
     RemoteAuth.cpp RemoteAuth.h
     RemoteControl.cpp
     RemoteHttp.cpp RemoteHttp.h
     RemoteServer.cpp RemoteServer.h
     RemoteState.cpp RemoteState.h
-    PodcastsPage.cpp PodcastUi.h
-    PodcastsSpotify.cpp PodcastsSpotify.h
+    $<$<NOT:$<BOOL:${WIN32}>>:PodcastsPage.cpp> PodcastUi.h
+    $<$<NOT:$<BOOL:${WIN32}>>:PodcastsSpotify.cpp> $<$<BOOL:${WIN32}>:SpotifyShowsSpotify.cpp> PodcastsSpotify.h
     ProfilePage.cpp
     ProxySettings.cpp ProxySettings.h
     Podcasts.cpp Podcasts.h
     PodcastChapters.cpp PodcastChapters.h
     PodcastChapterList.cpp PodcastChapterList.h
-    PodcastExtras.cpp PodcastExtras.h
-    InternetRadio.cpp InternetRadio.h
-    Casting.cpp Casting.h           # cast to device: the picker, the player's remote output, the media it serves
-    CastDiscovery.cpp CastDiscovery.h   # SSDP + mDNS discovery (standalone)
-    CastMedia.cpp CastMedia.h       # the LAN media server devices fetch from (standalone)
-    CastNet.cpp CastNet.h           # Winsock / HTTP client / Schannel TLS (standalone)
-    CastProtocol.cpp CastProtocol.h # XML, SSDP, mDNS, SOAP, DIDL-Lite, CASTV2 framing (standalone, pure)
-    CastRenderer.cpp CastRenderer.h # UPnP AVTransport + CASTV2 control (standalone)
+    $<$<NOT:$<BOOL:${WIN32}>>:PodcastExtras.cpp> $<$<BOOL:${WIN32}>:PodcastExtrasSpotify.cpp> PodcastExtras.h
+    $<$<NOT:$<BOOL:${WIN32}>>:InternetRadio.cpp> $<$<BOOL:${WIN32}>:InternetRadioSpotify.cpp> InternetRadio.h
+    $<$<NOT:$<BOOL:${WIN32}>>:Casting.cpp> $<$<BOOL:${WIN32}>:CastingSpotify.cpp> Casting.h # cast to device: the picker, the player's remote output, the media it serves
+    $<$<NOT:$<BOOL:${WIN32}>>:CastDiscovery.cpp> CastDiscovery.h # SSDP + mDNS discovery (standalone)
+    $<$<NOT:$<BOOL:${WIN32}>>:CastMedia.cpp> CastMedia.h # the LAN media server devices fetch from (standalone)
+    $<$<NOT:$<BOOL:${WIN32}>>:CastNet.cpp> CastNet.h # Winsock / HTTP client / Schannel TLS (standalone)
+    $<$<NOT:$<BOOL:${WIN32}>>:CastProtocol.cpp> CastProtocol.h # XML, SSDP, mDNS, SOAP, DIDL-Lite, CASTV2 framing (standalone, pure)
+    $<$<NOT:$<BOOL:${WIN32}>>:CastRenderer.cpp> CastRenderer.h # UPnP AVTransport + CASTV2 control (standalone)
     JamCrypto.cpp JamCrypto.h
     JamInvite.cpp JamInvite.h
     JamMqtt.cpp JamMqtt.h
@@ -210,8 +219,6 @@ add_executable(ShadeTube WIN32
     TogetherPanel.cpp
     Router.cpp Router.h
     Scrobbler.cpp Scrobbler.h
-    YtmHistory.cpp YtmHistory.h     # the YouTube Music listening history (standalone)
-    YtmHistoryUi.cpp
     ScrobbleImport.cpp ScrobbleImport.h
     SettingsCards.cpp SettingsCards.h
     SearchPage.cpp
@@ -225,9 +232,9 @@ add_executable(ShadeTube WIN32
     SmartReorder.cpp SmartReorder.h
     SongNotification.cpp SongNotification.h
     SongNotifier.cpp
-    StationMix.cpp StationMix.h        # radio builder: stations, stations.json, the batch mix
-    Stations.cpp Stations.h            # radio builder: the store, LB Radio fetching, the endless queue
-    StationsUi.cpp                     # radio builder: the builder dialog, the Radyo page's section, palette
+    $<$<NOT:$<BOOL:${WIN32}>>:StationMix.cpp> StationMix.h # radio builder: stations, stations.json, the batch mix
+    $<$<NOT:$<BOOL:${WIN32}>>:Stations.cpp> Stations.h # radio builder: the store, LB Radio fetching, the endless queue
+    $<$<NOT:$<BOOL:${WIN32}>>:StationsUi.cpp> # radio builder: the builder dialog, the Radyo page's section, palette
     SmartShuffle.cpp SmartShuffle.h
     SmartLists.cpp SmartLists.h
     RuleLists.cpp RuleLists.h
@@ -240,12 +247,11 @@ add_executable(ShadeTube WIN32
     Smtc.cpp Smtc.h
     Source.cpp Source.h
     Tray.cpp Tray.h
-    SponsorBlock.cpp SponsorBlock.h
     StatsPage.cpp
     SyncRules.cpp SyncRules.h
     SystemOpen.cpp SystemOpen.h     # URLs / files / folders to the desktop (ShellExecuteW; SystemOpen_linux.cpp)
     SystemSettings.cpp
-    TagEditor.cpp TagEditor.h
+    $<$<NOT:$<BOOL:${WIN32}>>:TagEditor.cpp> TagEditor.h
     ThemeStore.cpp ThemeStore.h
     ThemeStudio.cpp ThemeStudio.h
     ThemeStudioUi.cpp
@@ -261,11 +267,11 @@ add_executable(ShadeTube WIN32
     ArtistEventsUi.cpp ArtistEventsUi.h
     SongInfo.cpp SongInfo.h
     SongInfoUi.cpp SongInfoUi.h
-    VideoMode.cpp VideoMode.h
+    $<$<NOT:$<BOOL:${WIN32}>>:VideoMode.cpp> $<$<BOOL:${WIN32}>:VideoModeSpotify.cpp> VideoMode.h
     VideoView.cpp VideoView.h
-    VideoWindow.cpp VideoWindow.h
-    OfficialVideo.cpp OfficialVideo.h OfficialVideoCache.cpp OfficialVideoCache.h
-    Visualizer.cpp Visualizer.h
+    $<$<NOT:$<BOOL:${WIN32}>>:VideoWindow.cpp> VideoWindow.h
+    $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideo.cpp> OfficialVideo.h $<$<NOT:$<BOOL:${WIN32}>>:OfficialVideoCache.cpp> OfficialVideoCache.h
+    $<$<NOT:$<BOOL:${WIN32}>>:Visualizer.cpp> $<$<BOOL:${WIN32}>:VisualizerSpotify.cpp> Visualizer.h
     ${ST_APP_MANIFEST}
     ${CMAKE_CURRENT_BINARY_DIR}/resources.rc
 )
@@ -274,7 +280,7 @@ if(WIN32)
     # windowsapp: C++/WinRT SystemMediaTransportControls (Smtc). bcrypt: MD5 for Last.fm signatures, AES-GCM / ECDH for
     # "Birlikte dinle". crypt32: DPAPI. winhttp: the MQTT WebSocket of "Birlikte dinle". secur32: the Windows display name.
     # ws2_32 + iphlpapi + qrcodegen: the phone remote control (LAN server, adapter addresses, pairing QR code).
-    target_link_libraries(ShadeTube PRIVATE st_ui st_video st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_ytmusic st_catalog st_audio st_install st_core webview2
+    target_link_libraries(ShadeTube PRIVATE st_ui st_player st_lyrics st_musicbrainz st_spotify st_catalog st_audio st_install st_core webview2
         windowsapp bcrypt crypt32 winhttp secur32 ws2_32 iphlpapi qrcodegen mmdevapi shell32)
 else()
     # Linux (docs/DEVELOPMENT.md 3.86): the Windows-only sources out, their Linux counterparts in. GtkApplication +
@@ -325,7 +331,7 @@ else()
     endif()
     find_package(OpenSSL 3 REQUIRED COMPONENTS SSL Crypto)
     pkg_check_modules(ST_ICU REQUIRED IMPORTED_TARGET icu-i18n icu-uc)   # LibrarySort: collation in the UI's locale
-    target_link_libraries(ShadeTube PRIVATE st_ui st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_ytmusic st_catalog st_audio st_install st_core
+    target_link_libraries(ShadeTube PRIVATE st_ui st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_catalog st_audio st_install st_core
         qrcodegen PkgConfig::ST_APP_DESKTOP PkgConfig::ST_GLIB OpenSSL::SSL OpenSSL::Crypto
         PkgConfig::ST_FFMPEG    # LocalLibrary reads durations and the tags of WAV / WMA / AAC through libavformat
         PkgConfig::ST_ICU st_video)

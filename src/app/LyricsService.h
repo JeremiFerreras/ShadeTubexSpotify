@@ -27,10 +27,7 @@ namespace st::app {
 // fallback provider for a Spotify track while logged in.
 lyrics::Query lyricsQueryFor(const catalog::Track& t);
 
-// The playing item's parts that aren't in the song (App: the SponsorBlock segments of the matched music video; empty
-// for audio uploads, local files and downloads, whose cut file already is the song).
-void setLyricsExtraProvider(std::function<lyrics::Ranges()> provider);
-// Where the current track's lyrics are now: the player position on the song's timeline, offset applied. And the seek
+// Where the current track's lyrics are now: the Spotify playback position plus the user's timing offset. And the seek
 // for a click on a line at `lyricsMs`.
 int lyricsClockMs(const std::string& trackId);
 void seekToLyricsTime(const std::string& trackId, int lyricsMs);

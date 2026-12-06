@@ -80,18 +80,11 @@ void Settings::load() {
     read(j, "lyricsRomanize", lyricsRomanize);
     read(j, "lyricsSources", lyricsSources);
     read(j, "scrobbleEnabled", scrobbleEnabled);
-    read(j, "ytmHistoryEnabled", ytmHistoryEnabled);
     read(j, "discordEnabled", discordEnabled);
     read(j, "discordAppId", discordAppId);
-    read(j, "sponsorBlockEnabled", sponsorBlockEnabled);
     read(j, "endlessPlayback", endlessPlayback);
     read(j, "smartShuffle", smartShuffle);
     read(j, "enhancedCollections", enhancedCollections);
-    read(j, "altSource", altSource);
-    read(j, "altSourceInstance", altSourceInstance);
-    read(j, "altSoundCloud", altSoundCloud);
-    read(j, "openCatalog", openCatalog);
-    if (openCatalog != "ytmusic") openCatalog = "musicbrainz";
     read(j, "localFolders", localFolders);
     read(j, "localView", localView);
     read(j, "localFolder", localFolder);
@@ -236,17 +229,11 @@ void Settings::save() const {
         {"lyricsRomanize", lyricsRomanize},
         {"lyricsSources", lyricsSources},
         {"scrobbleEnabled", scrobbleEnabled},
-        {"ytmHistoryEnabled", ytmHistoryEnabled},
         {"discordEnabled", discordEnabled},
         {"discordAppId", discordAppId},
-        {"sponsorBlockEnabled", sponsorBlockEnabled},
         {"endlessPlayback", endlessPlayback},
         {"smartShuffle", smartShuffle},
         {"enhancedCollections", enhancedCollections},
-        {"altSource", altSource},
-        {"altSourceInstance", altSourceInstance},
-        {"altSoundCloud", altSoundCloud},
-        {"openCatalog", openCatalog},
         {"localFolders", localFolders},
         {"localView", localView},
         {"localFolder", localFolder},

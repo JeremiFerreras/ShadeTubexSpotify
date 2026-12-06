@@ -17,7 +17,6 @@ endif()
 # sockets) help a test program build on both.
 set(_linux_tests
     accounts
-    altsource
     audio
     audiocache
     audiodsp
@@ -63,7 +62,6 @@ set(_linux_tests
     smartlists
     smartshuffle
     smtc
-    sponsorblock
     stats
     streamquality
     tags
@@ -72,8 +70,6 @@ set(_linux_tests
     userdata
     video
     visualizer
-    ytmhistory
-    ytmusic
 )
 foreach(_dir ${_linux_tests})
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/${_dir})

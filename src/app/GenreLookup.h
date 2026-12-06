@@ -4,10 +4,9 @@
 // song list and the rule lists' "Tür" field.
 //
 // Where a genre comes from, best first:
-// - a local file's own genre tag (Yerel dosyalar: ID3 TCON / MP4 ©gen / Vorbis GENRE, local::Entry::genres);
-// - the artist's genres from the local files' tags (the genres of their files, the 3 most common);
-// - MusicBrainz' genres of the artist (its curated genre list, most votes first), kept in artist-genres.json (per PC).
-// A song from a catalog has its first artist's genres (the first credit with any known).
+// - on platforms with local-file support, a file's genre tag and the most common tags among an artist's files;
+// - MusicBrainz' curated genres of the artist (most votes first), kept in artist-genres.json (per PC).
+// A catalog song has the first credited artist's known genres.
 //
 // MusicBrainz lookups (Settings::genreLookup, on by default; nothing is sent while it is off): the Library's artists,
 // its albums' artists, the most liked artists and the playing song's artist are queued (want()); one artist every

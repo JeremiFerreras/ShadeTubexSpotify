@@ -7,7 +7,7 @@
 //
 // Host: starts a session (a room id + key, the invite link), connects to the first broker that answers and publishes a
 // retained, sealed SessionState on every change of the player (coalesced) and every 30 s: the current item and the next
-// 50 (title, artists, cover, length, the exact YouTube video the host plays), position + the host's clock, playing,
+// 50 (title, artists, cover, length and optional video metadata for compatible clients), position + the host's clock, playing,
 // guest permissions, members, bans. Guests' requests ("add" always; play / pause / skip / seek / jump only with
 // "Misafirler çalmayı kontrol edebilir") come in on the guest topic; added songs go into the host's queue after the
 // songs guests added before, marked with the guest's name.

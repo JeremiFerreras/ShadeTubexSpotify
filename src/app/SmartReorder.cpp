@@ -604,7 +604,14 @@ std::optional<QueueRun> queueRun() {
 
 } // namespace
 
-bool queueAvailable() { return queueRun().has_value(); }
+bool queueAvailable() {
+#ifdef _WIN32
+    // The Spotify Desktop target deliberately does not inspect or decode Spotify's audio.
+    return false;
+#else
+    return queueRun().has_value();
+#endif
+}
 
 void openQueue() {
     const auto run = queueRun();
