@@ -363,6 +363,7 @@ void testRemoteOutputContract() {
     Track repeatedHistory = historyOne;
     repeatedHistory.id = "spotify:external:repeated-history";
     repeatedHistory.spotifyUri.clear();
+    repeatedHistory.playable = false;
     const size_t beforeRepeatedHistory = output->opened.size();
     output->reportTrackChanged(repeatedHistory);
     drainUi();
