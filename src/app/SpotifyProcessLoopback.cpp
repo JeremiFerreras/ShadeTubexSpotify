@@ -166,6 +166,11 @@ struct SpotifyProcessLoopback::Impl {
     }
 
     bool captureProcess(uint32_t pid, std::stop_token stop) {
+        // Consume a wake-up that may have been queued by the first target assignment before
+        // activation began. A later PID change still wakes this wait immediately.
+        WaitForSingleObject(wakeEvent.get(), 0);
+        if (stop.stop_requested() || targetProcessId.load(std::memory_order_acquire) != pid) return false;
+
         auto callback = Make<ActivationHandler>();
         if (!callback || !callback->completedEvent()) return false;
 
@@ -263,7 +268,14 @@ struct SpotifyProcessLoopback::Impl {
             }
 
             UINT32 packetFrames = 0;
-            while (SUCCEEDED(captureClient->GetNextPacketSize(&packetFrames)) && packetFrames > 0) {
+            while (true) {
+                hr = captureClient->GetNextPacketSize(&packetFrames);
+                if (FAILED(hr)) {
+                    healthy = false;
+                    break;
+                }
+                if (packetFrames == 0) break;
+
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
                 DWORD flags = 0;
