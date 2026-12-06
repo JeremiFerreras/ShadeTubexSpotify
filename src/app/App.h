@@ -119,8 +119,10 @@ private:
     void reportDamagedFiles();   // core/SafeFile found a damaged user file: one toast (housekeeping)
 
     LaunchOptions options_;
+#ifndef _WIN32
     std::unique_ptr<youtube::MatchService> matcher_;
     std::unique_ptr<player::AudioCache> audioCache_;   // outlives player_ (its download threads store into it)
+#endif
     std::unique_ptr<player::Player> player_;
     std::unique_ptr<spotify::Session> session_;
     std::unique_ptr<NetworkWatch> netWatch_;   // the network coming back: the session's waiting retry goes at once
