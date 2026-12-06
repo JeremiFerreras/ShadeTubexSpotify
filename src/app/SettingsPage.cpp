@@ -374,11 +374,7 @@ private:
                    tr(L"Parça bitmeden 25 saniye önce sıradaki şarkı YouTube'da bulunur ve arabelleğe alınır: "
                       L"kesintisiz geçiş."),
                    s.preloadNext, [](bool v) { Settings::get().preloadNext = v; });
-            toggle(c, tr(L"Müzik dışı bölümleri atla"),
-                   tr(L"SponsorBlock topluluk verisiyle müzik videolarındaki konuşma, sponsor ve tanıtım bölümleri "
-                      L"çalarken otomatik atlanır, MP3 indirmelerde ise dosyadan kesilir. Hangi videoyu dinlediğin "
-                      L"sunucuya gönderilmez."),
-                   s.sponsorBlockEnabled, [](bool v) { Settings::get().sponsorBlockEnabled = v; });
+
             buildEndlessPlaybackRows(c, rebuilder());
             buildSmartShuffleRows(c, rebuilder());
             buildAltSourceRows(c, rebuilder());
