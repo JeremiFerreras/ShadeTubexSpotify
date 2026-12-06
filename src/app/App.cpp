@@ -174,7 +174,6 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
     // Spotify Desktop owns music decoding/output; ShadeTube keeps the catalog and queue.
     player_->setRemoteOutput(std::make_shared<SpotifyDesktopOutput>(Settings::get().volume), false);
 #endif
-    source::applyOpenCatalog();
 
     auto& c = ctx();
     c.matcher = matcher_.get();
