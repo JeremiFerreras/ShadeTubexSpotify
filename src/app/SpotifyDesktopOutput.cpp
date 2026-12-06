@@ -828,27 +828,35 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
         ComPtr<IAudioClient> client;
         HRESULT hr = activateSpotifyProcessLoopback(processId, client);
         if (SUCCEEDED(hr) && client) {
-            WAVEFORMATEX* format = nullptr;
-            hr = client->GetMixFormat(&format);
+            // The process-loopback virtual endpoint does not reliably implement GetMixFormat.
+            // Follow Microsoft's ApplicationLoopback sample: request a known PCM format and let the
+            // audio engine convert the Spotify render stream into it.
+            WAVEFORMATEX captureFormat{};
+            captureFormat.wFormatTag = WAVE_FORMAT_PCM;
+            captureFormat.nChannels = 2;
+            captureFormat.nSamplesPerSec = 44100;
+            captureFormat.wBitsPerSample = 16;
+            captureFormat.nBlockAlign = captureFormat.nChannels * captureFormat.wBitsPerSample / 8;
+            captureFormat.nAvgBytesPerSec = captureFormat.nSamplesPerSec * captureFormat.nBlockAlign;
+            WAVEFORMATEX* format = &captureFormat;
+
             HANDLE event = nullptr;
             ComPtr<IAudioCaptureClient> capture;
             bool started = false;
-            if (SUCCEEDED(hr) && format) {
-                event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-                if (!event) hr = HRESULT_FROM_WIN32(GetLastError());
-            }
-            if (SUCCEEDED(hr) && format && event) {
+            event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (!event) hr = HRESULT_FROM_WIN32(GetLastError());
+            if (SUCCEEDED(hr) && event) {
                 // Shared-mode event-driven WASAPI streams require both duration parameters to be zero.
-                // Passing a fixed 40 ms duration makes Initialize fail on this configuration.
+                // AUTOCONVERTPCM lets the process-loopback endpoint deliver this known PCM format.
                 hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                         AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-                                            AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_NOPERSIST,
                                         0, 0, format, nullptr);
             }
             if (SUCCEEDED(hr) && event) hr = client->SetEventHandle(event);
             if (SUCCEEDED(hr)) hr = client->GetService(IID_PPV_ARGS(&capture));
             bool isFloat = false;
-            if (SUCCEEDED(hr) && (!format || !loopbackFormatIsFloat(format, isFloat) ||
+            if (SUCCEEDED(hr) && (!loopbackFormatIsFloat(format, isFloat) ||
                                   format->nChannels == 0 || format->nBlockAlign == 0))
                 hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
             if (SUCCEEDED(hr)) {
@@ -864,6 +872,7 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                 activeProcessId = processId;
                 std::vector<float> mono;
                 bool loggedFirstPacket = false;
+                bool loggedFirstSignal = false;
                 auto nextProcessCheck = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                 while (!stop.stop_requested()) {
                     const DWORD wait = WaitForSingleObject(event, 100);
@@ -912,6 +921,10 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
                                             frames, flags, peak);
                                 loggedFirstPacket = true;
                             }
+                            if (!loggedFirstSignal && peak > 0.001f) {
+                                ST_LOG_INFO("visualizer", "Spotify process-loopback received non-silent audio: peak {:.4f}", peak);
+                                loggedFirstSignal = true;
+                            }
                         }
                         const HRESULT releaseResult = capture->ReleaseBuffer(frames);
                         if (FAILED(hr) || FAILED(releaseResult)) {
@@ -929,7 +942,7 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
 
             if (started) client->Stop();
             if (event) CloseHandle(event);
-            if (format) CoTaskMemFree(format);
+            // format points to captureFormat on this stack; no CoTaskMemFree is needed.
         }
 
         if (!stop.stop_requested() && !loggedCaptureFailure) {
