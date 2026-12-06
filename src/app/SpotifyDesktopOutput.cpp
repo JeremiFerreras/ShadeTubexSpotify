@@ -1141,6 +1141,12 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     std::deque<Command> pendingCommands;
     uint64_t handledVisualizerRequestGeneration =
         visualizerRequestGeneration_.load(std::memory_order_acquire);
+    // Spotify can be started from its own UI or already be playing when ShadeTube opens.
+    // Give such a session a reserved tag range so its events cannot collide with Player's
+    // monotonically increasing request tags.
+    uint64_t passiveTag = 0;
+    uint64_t passiveTagCounter = 0;
+    std::string passiveMedia;
 
     while (!stop.stop_requested()) {
         std::deque<Command> freshCommands;
@@ -1179,6 +1185,10 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         std::deque<Command> commands = std::move(pendingCommands);
         commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
         const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
+        if (requestActive || (passiveTag != 0 && tag_.load(std::memory_order_acquire) != passiveTag)) {
+            passiveTag = 0;
+            passiveMedia.clear();
+        }
         const uint64_t visualizerRequestGeneration =
             visualizerRequestGeneration_.load(std::memory_order_acquire);
         bool captureShouldRun = false;
@@ -1411,6 +1421,75 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                     lastMedia = key;
                     lastPosition = position;
                     lastDuration = duration > 0 ? duration : request->durationMs;
+                } else if (!requestActive && !shuttingDown) {
+                    // No ShadeTube request owns this session. Still mirror genuine Spotify playback
+                    // when the user starts it in Spotify itself or it was already playing at launch.
+                    // Do not adopt while a new explicit open is being created, or while Stop's
+                    // pause command is waiting to be applied.
+                    const bool pausePending = std::any_of(commands.begin(), commands.end(),
+                        [](const Command& command) { return command.type == CommandType::Pause; });
+                    bool newlyAdopted = false;
+                    if (passiveTag == 0 && isPlaying && !title.empty() && !pausePending) {
+                        std::lock_guard lock(mutex_);
+                        // Re-check the request under the same lock used by open(); a user selection
+                        // racing this poll always wins over passive session discovery.
+                        if (!request_ && tag_.load(std::memory_order_acquire) == 0) {
+                            passiveTag = (uint64_t{1} << 63) | ++passiveTagCounter;
+                            tag_.store(passiveTag, std::memory_order_release);
+                            newlyAdopted = true;
+                        }
+                    }
+
+                    if (passiveTag != 0 && tag_.load(std::memory_order_acquire) == passiveTag) {
+                        if (!title.empty() && (newlyAdopted || key != passiveMedia)) {
+                            catalog::Track observed;
+                            observed.id = "spotify:external:" + key;
+                            observed.name = title;
+                            if (!artist.empty()) observed.artists = {{ "", artist }};
+                            observed.album.name = album;
+                            observed.durationMs = static_cast<int>(std::clamp<int64_t>(
+                                duration, 0, std::numeric_limits<int>::max()));
+                            observed.trackNumber = static_cast<int>(properties.TrackNumber());
+                            observed.playable = false; // GSMTC metadata is display-only, not a reopenable Spotify URI.
+
+                            passiveMedia = key;
+                            emitTrackChanged(std::move(observed), passiveTag);
+                            if (newlyAdopted) {
+                                ST_LOG_INFO("spotify-desktop", "adopted Spotify playback started outside ShadeTube: {} — {}",
+                                            artist, title);
+                            } else {
+                                ST_LOG_INFO("spotify-desktop", "Spotify external session changed track: {} — {}",
+                                            artist, title);
+                            }
+                        }
+
+                        const auto positionAnchorAt = std::chrono::steady_clock::now();
+                        int64_t publishedPosition = position;
+                        if (!positionWasExplicitlySet && wasPlayingAtTimelineSample) {
+                            const auto sampleAge = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                positionAnchorAt - timelineSampleAt).count();
+                            publishedPosition += std::max<int64_t>(0, sampleAge);
+                        }
+                        {
+                            std::lock_guard lock(mutex_);
+                            positionBaseMs_.store(publishedPosition, std::memory_order_relaxed);
+                            durationMs_.store(duration, std::memory_order_relaxed);
+                            positionAt_ = positionAnchorAt;
+                            playing_.store(isPlaying, std::memory_order_relaxed);
+                        }
+                        const int state = isPlaying ? static_cast<int>(audio::State::Playing)
+                                                    : static_cast<int>(audio::State::Paused);
+                        if (state != lastPublishedState_) {
+                            lastPublishedState_ = state;
+                            emitState(isPlaying ? audio::State::Playing : audio::State::Paused, passiveTag);
+                        }
+                        captureShouldRun = isPlaying &&
+                            visualizerCaptureRequested_.load(std::memory_order_acquire);
+                    } else {
+                        std::lock_guard lock(mutex_);
+                        playing_.store(false, std::memory_order_relaxed);
+                        lastPublishedState_ = -1;
+                    }
                 } else {
                     // Never expose the previous Spotify song's timeline as the newly requested one.
                     {
