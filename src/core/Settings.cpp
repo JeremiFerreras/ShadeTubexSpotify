@@ -85,9 +85,6 @@ void Settings::load() {
     read(j, "endlessPlayback", endlessPlayback);
     read(j, "smartShuffle", smartShuffle);
     read(j, "enhancedCollections", enhancedCollections);
-    read(j, "altSource", altSource);
-    read(j, "altSourceInstance", altSourceInstance);
-    read(j, "altSoundCloud", altSoundCloud);
     read(j, "localFolders", localFolders);
     read(j, "localView", localView);
     read(j, "localFolder", localFolder);
@@ -237,9 +234,6 @@ void Settings::save() const {
         {"endlessPlayback", endlessPlayback},
         {"smartShuffle", smartShuffle},
         {"enhancedCollections", enhancedCollections},
-        {"altSource", altSource},
-        {"altSourceInstance", altSourceInstance},
-        {"altSoundCloud", altSoundCloud},
         {"localFolders", localFolders},
         {"localView", localView},
         {"localFolder", localFolder},
