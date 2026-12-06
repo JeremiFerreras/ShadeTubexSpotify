@@ -270,7 +270,7 @@ add_executable(ShadeTube WIN32
     ${CMAKE_CURRENT_BINARY_DIR}/resources.rc
 )
 if(WIN32)
-    target_sources(ShadeTube PRIVATE SpotifyDesktopOutput.cpp SpotifyDesktopOutput.h)
+    target_sources(ShadeTube PRIVATE SpotifyDesktopOutput.cpp SpotifyDesktopOutput.h SpotifyProcessLoopback.cpp SpotifyProcessLoopback.h)
     # windowsapp: C++/WinRT SystemMediaTransportControls (Smtc). bcrypt: MD5 for Last.fm signatures, AES-GCM / ECDH for
     # "Birlikte dinle". crypt32: DPAPI. winhttp: the MQTT WebSocket of "Birlikte dinle". secur32: the Windows display name.
     # ws2_32 + iphlpapi + qrcodegen: the phone remote control (LAN server, adapter addresses, pairing QR code).
