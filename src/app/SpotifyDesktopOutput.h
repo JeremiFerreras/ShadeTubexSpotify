@@ -4,6 +4,7 @@
 // Spotify owns decoding and the actual audio output. This backend intentionally does not
 // resolve a YouTube stream.
 #include "player/RemoteOutput.h"
+#include "app/SpotifyProcessLoopback.h"
 
 #include <atomic>
 #include <chrono>
@@ -54,6 +55,7 @@ public:
     // Unlike a cast receiver, Spotify resolves the Spotify URI itself. The Player must not
     // call MatchService or prefetch a YouTube stream for this output.
     bool requiresStream() const override { return false; }
+    bool waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info = nullptr) const override;
 
 private:
     enum class CommandType { Play, Pause, Next, Previous, Seek };
@@ -91,6 +93,7 @@ private:
     std::function<void(const catalog::Track&, uint64_t)> trackChangedHandler_;
     std::function<void(bool, int)> playbackModesChangedHandler_;
     std::atomic<uint64_t> playbackModesHandlerGeneration_{0};
+    SpotifyProcessLoopback loopback_;
     std::jthread worker_;
 
     std::atomic<uint64_t> tag_{0};
