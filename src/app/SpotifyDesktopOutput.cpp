@@ -754,6 +754,7 @@ void SpotifyDesktopOutput::captureVisualizerAudio(std::stop_token stop) {
 
 void SpotifyDesktopOutput::setVisualizerCaptureEnabled(bool enabled) {
     visualizerCaptureRequested_.store(enabled, std::memory_order_release);
+    visualizerRequestGeneration_.fetch_add(1, std::memory_order_acq_rel);
     wake_.notify_all();
 }
 
@@ -813,6 +814,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
     // Commands are held locally until the requested track is confirmed. They are scoped to
     // one request generation, so a stale Pause/Seek cannot leak into the next song.
     std::deque<Command> pendingCommands;
+    uint64_t handledVisualizerRequestGeneration =
+        visualizerRequestGeneration_.load(std::memory_order_acquire);
 
     while (!stop.stop_requested()) {
         std::deque<Command> freshCommands;
@@ -826,8 +829,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
                 : std::chrono::milliseconds(250);
             wake_.wait_for(lock, pollInterval, [&] {
                 return stop.stop_requested() || !commands_.empty() || volumeDirty_ ||
-                   visualizerCaptureRequested_.load(std::memory_order_acquire) !=
-                       visualizerCaptureEnabled_.load(std::memory_order_acquire);
+                   visualizerRequestGeneration_.load(std::memory_order_acquire) !=
+                       handledVisualizerRequestGeneration;
             });
             if (stop.stop_requested()) break;
             freshCommands = std::move(commands_);
@@ -851,6 +854,8 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         std::deque<Command> commands = std::move(pendingCommands);
         commands.insert(commands.end(), freshCommands.begin(), freshCommands.end());
         const bool requestActive = request && request->tag == tag_.load(std::memory_order_acquire);
+        const uint64_t visualizerRequestGeneration =
+            visualizerRequestGeneration_.load(std::memory_order_acquire);
         bool captureShouldRun = false;
 
         const auto now = std::chrono::steady_clock::now();
@@ -1118,6 +1123,7 @@ void SpotifyDesktopOutput::run(std::stop_token stop) {
         }
 
         setLoopbackCaptureActive(captureShouldRun);
+        handledVisualizerRequestGeneration = visualizerRequestGeneration;
         if (shuttingDown) {
             {
                 std::lock_guard lock(mutex_);
