@@ -30,7 +30,6 @@
 #include "ui/Popups.h"
 #include "ui/TextBox.h"
 #include "ui/Window.h"
-#include "ytmusic/Parse.h"
 
 #ifdef _WIN32
 #include <dwmapi.h>
@@ -1084,9 +1083,8 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         if (!track.artists.empty() && !track.artists[0].id.empty())
             items.push_back({tr(L"Sanatçıya git"), "artist", L"",
                              [track] { ctx().router->navigate({RouteKind::Artist, track.artists[0].id}); }});
-        // The song radio: Spotify tracks, YouTube videos / YouTube Music songs (a local file / MusicBrainz recording
-        // has no seed).
-        if (radioAvailable() && (track.id.rfind("spotify:track:", 0) == 0 || ytm::isTrackId(track.id)) && !radioSeed(track.id).empty())
+        // Song radio is available only for Spotify catalog tracks.
+        if (radioAvailable() && track.id.rfind("spotify:track:", 0) == 0 && !radioSeed(track.id).empty())
             items.push_back({tr(L"Şarkı radyosu"), "wifi", L"", [track] { startRadio(track.id, toWide(track.name)); }});
         // The radio builder (app/Stations) with this song as its first pick.
         if (stations::canSeed(track))
@@ -1095,11 +1093,7 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
         if (auto credits = creditsMenuItem(track)) items.push_back(std::move(*credits));
         if (auto info = songInfoMenuItem(track)) items.push_back(std::move(*info));
         items.push_back(ui::MenuItem::sep());
-        if (!isLocal(track))
-            items.push_back({tr(L"YouTube kaynağını değiştir"), "swap-match", L"", [track] {
-                                 if (ctx().showMatchPicker) ctx().showMatchPicker(track);
-                             }});
-        if ((!track.id.empty() && track.id.find(':') == std::string::npos) || (ytm::isTrackId(track.id) && source::ytmMode()))
+        if (!source::webLink("track", track.id).empty())
             items.push_back({source::copyLinkLabel(track.id), "link", L"", [track] {
                                  copyText(source::webLink("track", track.id));
                                  toast(tr(L"Bağlantı kopyalandı"));
