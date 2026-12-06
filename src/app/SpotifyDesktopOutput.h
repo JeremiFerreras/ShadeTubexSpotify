@@ -3,6 +3,7 @@
 // Playback on the official Spotify Desktop client. The app owns the queue and metadata;
 // Spotify owns decoding and the actual audio output. This backend intentionally does not
 // resolve a YouTube stream.
+#include "audio/Spectrum.h"
 #include "player/RemoteOutput.h"
 
 #include <atomic>
@@ -49,6 +50,8 @@ public:
     int64_t positionMs() const override;
     int64_t durationMs() const override;
     audio::AudioEngine::Clock clock() const override;
+    bool waveform(float* samples, int count, audio::AudioEngine::WaveInfo* info = nullptr) const override;
+    void setVisualizerCaptureEnabled(bool enabled) override;
     bool acceptsWebm() const override { return false; }
 
     // Unlike a cast receiver, Spotify resolves the Spotify URI itself. The Player must not
@@ -75,6 +78,8 @@ private:
     };
 
     void run(std::stop_token stop);
+    void setLoopbackCaptureActive(bool enabled);
+    void captureVisualizerAudio(std::stop_token stop);
     void enqueue(Command command);
     void emitState(audio::State state, uint64_t tag);
     void emitEnded(uint64_t tag);
@@ -92,6 +97,12 @@ private:
     std::function<void(bool, int)> playbackModesChangedHandler_;
     std::atomic<uint64_t> playbackModesHandlerGeneration_{0};
     std::jthread worker_;
+    audio::Spectrum visualizerSpectrum_;
+    std::atomic<int64_t> visualizerLastSampleMs_{0};
+    std::jthread visualizerCaptureWorker_;
+    std::atomic<bool> visualizerCaptureRequested_{false};
+    std::atomic<uint64_t> visualizerRequestGeneration_{0};
+    std::atomic<bool> visualizerCaptureEnabled_{false};
 
     std::atomic<uint64_t> tag_{0};
     std::atomic<int64_t> positionBaseMs_{0};

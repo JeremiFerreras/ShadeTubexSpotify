@@ -188,6 +188,7 @@ Visualizer::Visualizer()
     : title_({}, type::sectionTitle.withSize(19)), artist_({}, type::bodyRegular), time_({}, type::monoDuration),
       label_({}, type::monoLabel) {
     g_view = this;
+    if (auto* p = ctx().player) p->setVisualizerCaptureEnabled(true);
     drag_ = add<ui::Widget>();
     drag_->isDragRegion = true;
     for (int i = 0; i < kModes; ++i) {
@@ -231,6 +232,7 @@ Visualizer::Visualizer()
 }
 
 Visualizer::~Visualizer() {
+    if (auto* p = ctx().player) p->setVisualizerCaptureEnabled(false);
     if (g_view == this) g_view = nullptr;
 }
 
@@ -238,6 +240,7 @@ void Visualizer::close() {
     if (closing_) return;
     closing_ = true;
     if (g_view == this) g_view = nullptr;
+    if (auto* p = ctx().player) p->setVisualizerCaptureEnabled(false);
     life_.renew();
     if (auto* w = window()) {
         if (w->isFullscreen()) w->setFullscreen(false);
@@ -782,6 +785,10 @@ void Visualizer::paint(Canvas& c) {
             if (!motion_) win->invalidateAfter(kReducedFrameMs);
             else if (every == 1) ui::frame::requestNext();
             else ui::frame::requestNextEvery(every);   // presented with that sync interval: evenly paced
+        } else if (p && p->usesRemoteOutput()) {
+            // A remote output may resume after the analyzer has settled; keep a cheap 10 Hz
+            // poll so the visualizer notices new loopback samples without continuous idle repainting.
+            win->invalidateAfter(kReducedFrameMs);
         } else if (drift > 0) {
             win->invalidateAfter(drift);
         }
