@@ -187,7 +187,9 @@ void testRemoteOutputContract() {
     auto output = std::make_shared<FakeSpotifyOutput>();
     output->shuffleEnabled = true;
     output->repeatMode = 2;
+    CHECK(!player.usesRemoteOutput());
     player.setRemoteOutput(output, false);
+    CHECK(player.usesRemoteOutput());
     player.pause(); // Empty ShadeTube state must not pause an unrelated remote session.
     CHECK(output->pauseCalls == 0);
     output->reportPlaybackModes(true, 2);

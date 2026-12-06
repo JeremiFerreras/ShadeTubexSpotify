@@ -467,14 +467,23 @@ private:
 void buildAudioRows(ui::Column* c, const std::function<void()>& rebuild) {
     auto& s = Settings::get();
 
+    if (const auto* player = ctx().player; player && player->usesRemoteOutput()) {
+        c->add<SettingRow>(
+            tr(L"Çıkış: Spotify Desktop / uzak aygıt"),
+            tr(L"Bu çıkış sesi Spotify'ın veya uzak aygıtın kendi motorundan üretir. Ekolayzer, ses dengeleme, "
+               L"crossfeed, geçişler, WASAPI özel modu ve çıkış aygıtı seçimi yalnızca ShadeTube'un yerel ses "
+               L"motoruna uygulanır; ayarların kaydedilir ve yerel çıkışa dönünce tekrar kullanılır."));
+    }
+
     // Loudness normalisation.
     settingsToggle(c, tr(L"Ses seviyesini dengele"),
-                   tr(L"Şarkılar arasındaki ses farkını giderir: YouTube'un ölçtüğü ses yüksekliği ve yerel "
-                      L"dosyalardaki ReplayGain etiketleri kullanılır. Bir sonraki şarkıdan itibaren uygulanır."),
+                   tr(L"Yerel ses motorunda çalan şarkılar arasındaki ses farkını giderir: YouTube'un ölçtüğü ses yüksekliği "
+                      L"ve yerel dosyalardaki ReplayGain etiketleri kullanılır. Spotify Desktop'ın kendi sesine "
+                      L"uygulanmaz. Bir sonraki yerel şarkıdan itibaren uygulanır."),
                    s.normalizeVolume, [](bool v) { Settings::get().normalizeVolume = v; });
     {
         auto* row = c->add<SettingRow>(tr(L"Hedef ses seviyesi"),
-                                       tr(L"Sessiz: -19 LUFS, Normal: -14 LUFS (Spotify ve YouTube ile aynı), Yüksek sesli: "
+                                       tr(L"Sessiz: -19 LUFS, Normal: -14 LUFS, Yüksek sesli: "
                                           L"-11 LUFS. Yükseltilen şarkıların tepeleri yumuşak bir sınırlayıcıyla korunur."));
         const int cur = s.loudnessTarget <= -17 ? 0 : s.loudnessTarget >= -12 ? 2 : 1;
         auto* seg = row->control<Segmented>(240.f, std::vector<std::wstring>{tr(L"Sessiz"), tr(L"Normal"), tr(L"Yüksek sesli")}, cur);

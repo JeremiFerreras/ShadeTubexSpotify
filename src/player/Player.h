@@ -65,8 +65,8 @@ public:
     // False (nothing changes) otherwise, or when the command filter refuses it (a listen-together guest).
     bool restoreOrder(const std::vector<int>& order, int pos);
     void setVolume(float v);
-    // Pushes Ayarlar > SES to the engine (equalizer, output device). Crossfade and loudness normalisation are read
-    // from Settings for every track as it is loaded / preloaded.
+    // Pushes Ayarlar > SES to the built-in audio engine (equalizer, output device). These DSP settings do not
+    // process Spotify Desktop / cast audio; they remain saved for the next time the built-in output is selected.
     void applyAudioSettings();
     // Playback speed (0.5 .. 3, pitch kept) of the current kind of item: songs and podcast episodes each remember their
     // own (Settings::musicSpeed / podcastSpeed). Applies at once; live radio always plays at 1.
@@ -100,8 +100,9 @@ public:
     const youtube::StreamInfo& currentStream() const { return stream_; }
     bool shuffle() const { return shuffle_; }
     RepeatMode repeat() const { return repeat_; }
-    // This PC's volume, or the cast device's while one plays (setRemoteOutput).
+    // This PC's volume, or the remote device's while one plays (Spotify Desktop / cast).
     float volume() const { return remote_ ? remote_->volume() : engine_->volume(); }
+    bool usesRemoteOutput() const { return static_cast<bool>(remote_); }
 
     int64_t positionMs() const;
     int64_t durationMs() const;
