@@ -3,6 +3,7 @@
 #include "app/AppContext.h"
 #include "app/Router.h"
 #include "app/SettingsWidgets.h"
+#include "app/Source.h"
 #include "core/I18n.h"
 #include "core/Paths.h"
 #include "core/Utf.h"
