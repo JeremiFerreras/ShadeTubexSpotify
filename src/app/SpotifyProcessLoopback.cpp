@@ -59,7 +59,9 @@ private:
 class ActivationHandler final
     : public RuntimeClass<RuntimeClassFlags<ClassicCom>, FtmBase, IActivateAudioInterfaceCompletionHandler> {
 public:
-    explicit ActivationHandler(HANDLE completed) : completed_(completed) {}
+    ActivationHandler() : completed_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+    ~ActivationHandler() { if (completed_) CloseHandle(completed_); }
+    HANDLE completedEvent() const noexcept { return completed_; }
 
     HRESULT STDMETHODCALLTYPE ActivateCompleted(IActivateAudioInterfaceAsyncOperation* operation) override {
         ComPtr<IUnknown> activated;
@@ -164,11 +166,8 @@ struct SpotifyProcessLoopback::Impl {
     }
 
     bool captureProcess(uint32_t pid, std::stop_token stop) {
-        UniqueHandle activationEvent(CreateEventW(nullptr, TRUE, FALSE, nullptr));
-        if (!activationEvent) return false;
-
-        auto callback = Make<ActivationHandler>(activationEvent.get());
-        if (!callback) return false;
+        auto callback = Make<ActivationHandler>();
+        if (!callback || !callback->completedEvent()) return false;
 
         AUDIOCLIENT_ACTIVATION_PARAMS params{};
         params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
@@ -190,7 +189,7 @@ struct SpotifyProcessLoopback::Impl {
             return false;
         }
 
-        HANDLE activationHandles[] = {stopEvent.get(), wakeEvent.get(), activationEvent.get()};
+        HANDLE activationHandles[] = {stopEvent.get(), wakeEvent.get(), callback->completedEvent()};
         const DWORD activationWait = WaitForMultipleObjects(3, activationHandles, FALSE, 10000);
         if (activationWait != WAIT_OBJECT_0 + 2 || stop.stop_requested() ||
             targetProcessId.load(std::memory_order_acquire) != pid) {
