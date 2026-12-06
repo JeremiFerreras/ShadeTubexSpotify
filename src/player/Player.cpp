@@ -1152,69 +1152,7 @@ void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay) {
 }
 
 void Player::maybePrefetch() {
-    // The external Spotify player owns its own buffering; don't resolve a YouTube stream for the upcoming item.
-    if (remote_ && !remote_->requiresStream()) return;
-    // Nothing is preloaded for or after a live item: a station never ends, and opening one early would stream it.
-    // A crossfade needs the next track ready, so it implies preloading.
-    const bool preload = remote_ || Settings::get().preloadNext || Settings::get().crossfadeSec > 0;
-    if (!preload || status_ != Status::Playing || prepared_ || prefetchTag_ || live_) return;
-    const int64_t dur = durationMs(), posMs = positionMs();
-    if (dur <= 0 || dur - posMs > kAutoMixPrefetchWindowMs) return;
-    const int nextPos = upcomingSlot();   // blocked items are passed over, like advance()
-    if (nextPos < 0) return;
-    // AutoMix analyses both songs (once both are downloaded) and may start mixing up to ~50 s before the end.
-    const bool automix = crossfadeInto(nextPos) > 0 && transitionFor(items_[order_[nextPos]]) == audio::Transition::AutoMix;
-    if (!automix && dur - posMs > kPrefetchWindowMs) return;
-    const Track track = items_[order_[nextPos]];
-    if (liveStreamFor && liveStreamFor(track)) return;
-    if (directStreamFor && directStreamFor(track)) return;   // an episode opens when it starts
-    if (track.id == preloadFailed_) return;
-    // Downloads and local files: nothing to resolve, the engine prepares them straight from disk (gapless / crossfade).
-    if (const std::wstring path = localFileFor ? localFileFor(track.id) : std::wstring{}; !path.empty()) {
-        Prepared p{++tagCounter_, nextPos, track.id, {}};
-        p.source = localSource(path, p.tag, track.durationMs);
-        p.source.crossfadeMs = crossfadeInto(nextPos);
-        p.source.transition = transitionFor(track);
-        p.source.speed = speedFor(track);
-        p.source.speech = speechOf(track);
-        prepared_ = std::move(p);
-        outPreload(prepared_->source, track);
-        return;
-    }
-    const uint64_t tag = ++tagCounter_;
-    prefetchTag_ = tag;
-    if (prefetchCts_) prefetchCts_->cancel();
-    prefetchCts_ = std::make_shared<YoutubeExplode::CancellationTokenSource>();
-    auto token = prefetchCts_->token();
-    const bool webm = webmAllowed() && Settings::get().quality == AudioQuality::High;
-    const bool low = Settings::get().quality == AudioQuality::Normal;
-    auto* matcher = &matcher_;
-    // Tied to the track it was issued for: any track change or slot move meanwhile rejects the result.
-    const uint64_t forTag = currentTag_;
-    const int forPos = pos_;
-    async(
-        Priority::Low, life_.ref(),
-        [matcher, cache = cache_, track, webm, low, token, canWebm = webmAllowed()] {
-            return resolveSong(*matcher, cache, track, webm, low, false, canWebm, token);
-        },
-        [this, tag, nextPos, track, forTag, forPos](Result<Resolution> r) {
-            if (prefetchTag_ != tag) return;
-            prefetchTag_ = 0;
-            prefetchCts_.reset();
-            if (!r) return;   // resolved again when it becomes current
-            if (currentTag_ != forTag || pos_ != forPos) return;
-            // The queue may have changed meanwhile: keep it only if the same track still plays next.
-            if (upcomingSlot() != nextPos || items_[order_[nextPos]].id != track.id) return;
-            Prepared p{tag, nextPos, track.id, r->r};
-            p.source = sourceFor(*r, tag, track.durationMs, true);
-            p.source.crossfadeMs = crossfadeInto(nextPos);
-            p.source.transition = transitionFor(track);
-            p.source.speed = speedFor(track);
-            p.cacheKey = r->cacheKey;
-            prepared_ = std::move(p);
-            outPreload(prepared_->source, track);
-            ST_LOG_DEBUG("player", "preloaded next{}: {}", r->cacheKey.empty() ? "" : " (song cache)", track.name);
-        });
+    // Spotify Desktop owns buffering and next-track preparation. ShadeTube never preloads audio streams.
 }
 
 // --- output: the engine or a cast device ---------------------------------------------------------------------------
@@ -1447,125 +1385,14 @@ void Player::onEngineEnded(uint64_t finished, uint64_t next) {
 }
 
 void Player::onEngineError(audio::ErrorKind kind, const std::string& message, uint64_t tag) {
-    if (remote_ && !remote_->requiresStream()) {
-        // A Spotify Desktop request can fail after the user has already selected another track.
-        // Ignore that stale callback instead of marking the new track as failed or advancing its queue slot.
-        if (tag != currentTag_) return;
-        lastError_ = message;
-        status_ = Status::Error;
-        pendingSeekMs_ = -1;
-        ST_LOG_WARN("player", "Spotify Desktop playback failed: {}", message);
-        if (onError) onError(tr(L"Spotify Desktop could not play this track — moving to the next one"));
-        notify();
-        scheduleErrorAdvance();
-        return;  // never fall back to YouTube for a Spotify Desktop track
-    }
-    if (kind == audio::ErrorKind::Device) {
-        // No output device opens (another app holds it exclusively, it was unplugged before Windows picked another
-        // default, there is none): nothing is wrong with the item. The engine reports it once per outage, keeps trying
-        // and shows Loading (Buffering here) meanwhile, so the item, its position and its song-cache file stay, and it
-        // plays on by itself once a device opens. Never a skip, a re-resolve or a dropped cache file.
-        ST_LOG_WARN("player", "audio device unavailable: {}", message);
-        if (onError) onError(tr(L"Ses aygıtı açılamadı — aygıt kullanılabilir olunca çalma sürecek"));
-        return;
-    }
-    bool promoted = false;
-    if (prepared_ && tag == prepared_->tag) {
-        // The engine reports errors only for the track it plays (a preload that fails is dropped without an event and
-        // opened anew when its turn comes). So it had moved on to the prepared track at the current one's end, gapless
-        // or crossfading (its onEnded comes only once it is heard), and that failed before a sound of it was heard: a
-        // network drop or a refused stream URL in the last seconds. The player follows it there and handles the failure
-        // as the current item's (retried from its start, the song cache, or skipped).
-        if (!followPrepared()) {   // it left the queue meanwhile: what really comes next
-            ST_LOG_WARN("player", "the next item failed before it was heard (it left the queue): {}", message);
-            advance(false);
-            return;
-        }
-        promoted = true;
-        status_ = Status::Buffering;
-        if (const Track* t = current()) {
-            ST_LOG_WARN("player", "\"{}\" failed after the handoff, before it was heard", t->name);
-            if (onTrackChanged) onTrackChanged(*t);
-        }
-        notify();
-        checkQueueLow();
-    }
     if (tag != currentTag_) return;
-    ST_LOG_WARN("player", "engine error ({}): {}", static_cast<int>(kind), message);
-    if (live_) {
-        // The engine already reconnected as often as makes sense (or the format can't play): no retry loop here.
-        lastError_ = message;
-        status_ = Status::Error;
-        if (const Track* t = current(); t && onLiveFailed) {
-            const Track station = *t;
-            const auto handler = onLiveFailed;
-            handler(station, kind);
-        }
-        if (onError)
-            onError(kind == audio::ErrorKind::UnsupportedFormat ? tr(L"Bu radyo yayınının biçimi desteklenmiyor")
-                                                                : tr(L"Radyo yayınına bağlanılamadı"));
-        notify();
-        scheduleErrorAdvance();
-        return;
-    }
-    if (currentLocal_) {
-        // A local file: no YouTube stream to refresh or fall back from (and a file Media Foundation can't decode must
-        // not turn off Opus for the YouTube streams of this session).
-        lastError_ = message;
-        status_ = Status::Error;
-        if (onError)
-            onError(kind == audio::ErrorKind::UnsupportedFormat
-                        ? tr(L"Bu dosya biçimi çalınamıyor — sonraki şarkıya geçiliyor")
-                        : tr(L"Dosya okunamadı — sonraki şarkıya geçiliyor"));
-        notify();
-        scheduleErrorAdvance();
-        return;
-    }
-    const int64_t at = promoted ? 0 : outPosition();   // the engine's position is still the previous item's
-    if (!currentCacheKey_.empty()) {
-        // The cached file did not play (damaged since its check, a decoder gone): it goes, and the song is resolved
-        // again from the network (refresh: the cache is not asked first), where it was.
-        ST_LOG_WARN("player", "cached stream {} failed ({}): resolving again", currentCacheKey_, message);
-        dropCacheKey_ = currentCacheKey_;   // removed by the resolve's worker before it looks anything up
-        startResolve(pos_, at, status_ != Status::Paused, true);
-        return;
-    }
-    if (direct_) {
-        // A podcast episode: a dropped / expired media URL is resolved again (it may have moved) and continues where it
-        // was; anything else, or a third failure, moves on.
-        if (kind == audio::ErrorKind::Network && retries_ < 2) {
-            const int keepRetries = retries_ + 1;
-            startResolve(pos_, at, true, true);
-            retries_ = keepRetries;
-            return;
-        }
-        lastError_ = message;
-        status_ = Status::Error;
-        if (onError)
-            onError(kind == audio::ErrorKind::UnsupportedFormat ? tr(L"Bu bölümün ses biçimi çalınamıyor — sonrakine geçiliyor")
-                                                                : tr(L"Bölüm çalınamadı — sonrakine geçiliyor"));
-        notify();
-        scheduleErrorAdvance();
-        return;
-    }
-    if (kind == audio::ErrorKind::UnsupportedFormat && allowWebm_ && !remote_) {
-        // The engine decodes Opus / Vorbis WebM itself, so this is a stream it can't read at all (another codec in
-        // WebM, a damaged file): fall back to AAC for the rest of the session.
-        allowWebm_ = false;
-        startResolve(pos_, at, true, true);
-        return;
-    }
-    if (kind == audio::ErrorKind::Network && retries_ < 2) {
-        ++retries_;
-        const int keepRetries = retries_;
-        // Most likely an expired/throttled URL: fetch a fresh manifest and continue where we were.
-        startResolve(pos_, at, true, true);
-        retries_ = keepRetries;
-        return;
-    }
+
     lastError_ = message;
     status_ = Status::Error;
-    if (onError) onError(tr(L"Oynatma hatası — sonraki şarkıya geçiliyor"));
+    pendingSeekMs_ = -1;
+    ST_LOG_WARN("player", "Spotify Desktop output error ({}): {}", static_cast<int>(kind), message);
+    if (onError)
+        onError(tr(L"Spotify Desktop could not play this track — moving to the next one"));
     notify();
     scheduleErrorAdvance();
 }
