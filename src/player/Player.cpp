@@ -93,7 +93,7 @@ audio::EngineEvents Player::makeEvents() {
     return ev;
 }
 
-Player::Player(youtube::MatchService& matcher) : matcher_(matcher) {
+Player::Player(youtube::MatchService* matcher) : matcher_(matcher) {
     engine_ = std::make_unique<audio::AudioEngine>(makeEvents());
     allowWebm_ = audio::AudioEngine::supportsWebm();
     const auto& s = Settings::get();
@@ -883,7 +883,8 @@ void Player::advanceAfterError() {
 void Player::useMatch(const youtube::Match& match) {
     const Track* t = current();
     if (!t || live_ || direct_ || filtered(Command::UseMatch)) return;
-    matcher_.pin(t->id, match);
+    if (!matcher_) return;
+    matcher_->pin(t->id, match);
     const int64_t at = positionMs();
     loadCurrent(at, status_ != Status::Paused);
 }
@@ -1671,7 +1672,12 @@ uint64_t Player::startPreview(const Track& track, int64_t startMs, bool keepMain
     auto token = previewCts_->token();
     const bool webm = allowWebm_ && Settings::get().quality == AudioQuality::High;
     const bool low = Settings::get().quality == AudioQuality::Normal;
-    auto* matcher = &matcher_;
+    auto* matcher = matcher_;
+    if (!matcher) {
+        previewTag_ = 0;
+        setPreviewState(PreviewState::Failed);
+        return id;
+    }
     // A sample reads the song cache like any play, but never adds to it.
     async(
         Priority::High, life_.ref(),
