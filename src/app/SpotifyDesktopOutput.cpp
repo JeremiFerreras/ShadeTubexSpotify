@@ -264,7 +264,7 @@ std::string mediaKey(const std::string& title, const std::string& artist, const 
 ComPtr<IMMDevice> spotifyRenderEndpoint() {
     ComPtr<IMMDeviceEnumerator> devices;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                reinterpret_cast<void**>(devices.GetAddressOf()))) || !devices)
+                                IID_PPV_ARGS(&devices))) || !devices)
         return {};
 
     const auto spotifyPids = spotifyProcessIds();
