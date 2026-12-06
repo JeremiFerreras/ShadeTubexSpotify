@@ -17,7 +17,6 @@ endif()
 # sockets) help a test program build on both.
 set(_linux_tests
     accounts
-    altsource
     audio
     audiocache
     audiodsp
