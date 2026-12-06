@@ -97,6 +97,9 @@ private:
     std::function<void(const catalog::Track&, uint64_t)> trackChangedHandler_;
     std::function<void(bool, int)> playbackModesChangedHandler_;
     std::atomic<uint64_t> playbackModesHandlerGeneration_{0};
+    // The worker can discover a running Spotify session before Player installs its callbacks.
+    // Re-emit the current passive session after either callback is registered.
+    std::atomic<uint64_t> callbackGeneration_{0};
     std::jthread worker_;
     std::jthread windowHider_; // hides Spotify windows without waiting for the media-session worker
     audio::Spectrum visualizerSpectrum_;
