@@ -146,6 +146,21 @@ int64_t Player::positionMs() const {
     return outPosition();
 }
 
+int64_t Player::heardPositionMs() const {
+    if (pendingSeekMs_ >= 0) return pendingSeekMs_;
+
+    // clock() returns the position and output tag from one snapshot. The previous
+    // positionMs() path checked the tag and read the position in two calls, so a
+    // track switch between them could momentarily move a new song's lyrics against
+    // the previous song's clock (or reset them to zero).
+    const auto snapshot = clock();
+    if (snapshot.tag == 0 || snapshot.tag != currentTag_) return 0;
+
+    const double heard = snapshot.at(audio::AudioEngine::qpcNowMs());
+    if (!(heard > 0.0)) return 0;
+    return static_cast<int64_t>(heard);
+}
+
 int64_t Player::durationMs() const {
     if (live_) return 0;
     const int64_t d = outTag() == currentTag_ ? outDuration() : 0;

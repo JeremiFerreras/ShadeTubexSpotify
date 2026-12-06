@@ -109,8 +109,8 @@ public:
     int64_t durationMs() const override { return durationMs_; }
     st::audio::AudioEngine::Clock clock() const override {
         st::audio::AudioEngine::Clock result;
-        result.tag = tag_;
-        result.posMs = static_cast<double>(positionMs_);
+        result.tag = useClockOverride ? clockTagOverride : tag_;
+        result.posMs = static_cast<double>(useClockOverride ? clockPositionOverride : positionMs_);
         result.atMs = st::audio::AudioEngine::qpcNowMs();
         result.rate = playing_ ? 1.0 : 0.0;
         return result;
@@ -161,6 +161,9 @@ public:
     bool visualizerCaptureEnabled = false;
     float waveformValue = 0.25f;
     uint64_t waveformPosition = 4096;
+    bool useClockOverride = false;
+    uint64_t clockTagOverride = 0;
+    int64_t clockPositionOverride = 0;
     std::vector<std::string> addedToSpotifyQueue;
 
 private:
@@ -254,6 +257,16 @@ void testRemoteOutputContract() {
     CHECK(output->opened.size() == 1);
     CHECK(output->opened[0].uri == first.id);
     CHECK(output->opened[0].streamUrl.empty());
+
+    // Synchronized lyrics read an atomic heard-clock snapshot, not a separate tag + position pair.
+    output->useClockOverride = true;
+    output->clockTagOverride = output->currentTag();
+    output->clockPositionOverride = 5234;
+    const int64_t lyricClock = player.heardPositionMs();
+    CHECK(lyricClock >= 5234 && lyricClock <= 5354);
+    output->clockTagOverride = output->currentTag() + 1; // a stale clock from another track must not drive lyrics
+    CHECK(player.heardPositionMs() == 0);
+    output->useClockOverride = false;
     player.previous(); // no previous item inside ShadeTube: use Spotify's own history
     drainUi();
     CHECK(output->skipPreviousCalls == 1);
