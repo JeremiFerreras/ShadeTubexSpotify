@@ -16,9 +16,7 @@ std::wstring deviceName() { return {}; }
 std::string deviceIcon() { return "cast"; }
 std::wstring pillLabel() { return {}; }
 std::wstring tooltip() { return tr(L"Cast is unavailable in the Spotify Desktop version"); }
-void showPicker(ui::Window*, gfx::Point) {
-    toast(tr(L"Cast is unavailable in the Spotify Desktop version"), true);
-}
+void showPicker(ui::Window*, gfx::Point) {}
 void scan() {}
 void playHere() {}
 void subscribe(Lifetime::Ref, std::function<void()>) {}
