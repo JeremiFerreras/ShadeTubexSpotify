@@ -8,7 +8,6 @@
 #ifndef _WIN32
 #include "app/DownloadSync.h"
 #endif
-#include "app/InternetRadio.h"
 #ifndef _WIN32
 #include "app/LocalLibrary.h"
 #endif
@@ -220,7 +219,7 @@ bool Library::isLiked(const std::string& trackId) const {
 
 bool Library::canLike(const std::string& trackId) const {
     // Radio stations have their own favorites (app/InternetRadio), not Liked Songs; podcast episodes have none.
-    return !trackId.empty() && !radio::isStationId(trackId) && !catalog::isPodcastId(trackId) && (!source::loggedIn() || trackId.rfind("spotify:track:", 0) == 0);
+    return !trackId.empty() && !catalog::isRadioId(trackId) && !catalog::isPodcastId(trackId) && (!source::loggedIn() || trackId.rfind("spotify:track:", 0) == 0);
 }
 
 void Library::setLiked(const Track& t, bool liked) {
@@ -992,7 +991,7 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
     std::vector<Track> tracks;
     for (const auto& t : picked) {
 #ifndef _WIN32
-        if (!radio::isStationId(t.id) && !catalog::isPodcastId(t.id))
+        if (!catalog::isRadioId(t.id) && !catalog::isPodcastId(t.id))
 #endif
             tracks.push_back(t);
     }
