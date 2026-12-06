@@ -173,7 +173,12 @@ void Player::rebuildOrder(int keepItemIndex) {
         const auto current = std::find(previousOrder.begin(), previousOrder.end(), keepItemIndex);
         if (current != previousOrder.end())
             currentPosition = static_cast<int>(std::distance(previousOrder.begin(), current));
+    } else if (pos_ >= 0 && pos_ < static_cast<int>(previousOrder.size())) {
+        // A shuffle wrap has no kept item, but the old position still separates played queue rows
+        // from items that were actually upcoming before the wrap.
+        currentPosition = pos_;
     }
+    const bool keepCurrent = keepItemIndex >= 0 && keepItemIndex < n;
 
     // Keep the user's explicit queue ahead of the context when shuffle changes the rest.
     // Preserve its displayed order, and only treat queued rows after the current slot as upcoming.
@@ -192,7 +197,7 @@ void Player::rebuildOrder(int keepItemIndex) {
     std::vector<int> remainder;
     remainder.reserve(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) {
-        if (i != keepItemIndex && !isQueuedAhead[static_cast<size_t>(i)])
+        if ((!keepCurrent || i != keepItemIndex) && !isQueuedAhead[static_cast<size_t>(i)])
             remainder.push_back(i);
     }
     if (shuffle_ && remainder.size() > 1) {
@@ -202,10 +207,10 @@ void Player::rebuildOrder(int keepItemIndex) {
 
     order_.clear();
     order_.reserve(static_cast<size_t>(n));
-    if (keepItemIndex >= 0 && keepItemIndex < n) order_.push_back(keepItemIndex);
+    if (keepCurrent) order_.push_back(keepItemIndex);
     order_.insert(order_.end(), queuedAhead.begin(), queuedAhead.end());
     order_.insert(order_.end(), remainder.begin(), remainder.end());
-    pos_ = keepItemIndex >= 0 ? 0 : -1;
+    pos_ = keepCurrent ? 0 : -1;
 }
 
 void Player::playContext(std::vector<Track> tracks, int startIndex, PlayContext context) {
@@ -236,6 +241,9 @@ void Player::playContext(std::vector<Track> tracks, int startIndex, PlayContext 
     ++queueGen_;
     failStreak_ = 0;
     dropPrepared();
+    // This is a brand-new context; stale queue indices from the previous list must not be reused.
+    order_.clear();
+    pos_ = -1;
     rebuildOrder(start);
     loadCurrent(0, true);
 }
@@ -255,6 +263,9 @@ void Player::playContextAt(std::vector<Track> tracks, int startIndex, PlayContex
     ++queueGen_;
     failStreak_ = 0;
     dropPrepared();
+    // This is a brand-new context; discard the previous list's order before building the new one.
+    order_.clear();
+    pos_ = -1;
     rebuildOrder(start);
     if (shuffle_ && items_.size() > 1) {   // the given order is the order (a guest mirrors the host's play order)
         for (size_t i = 0; i < order_.size(); ++i) order_[i] = static_cast<int>(i);
@@ -428,6 +439,9 @@ void Player::replaceUpcoming(std::vector<Track> tracks, PlayContext context) {
     ++queueGen_;
     failStreak_ = 0;
     dropPrepared();
+    // replaceUpcoming replaces the context, so retain only its new current row and supplied tracks.
+    order_.clear();
+    pos_ = -1;
     rebuildOrder(0);   // the current track (item 0) stays at the play slot; shuffle mixes the rest
     notify();
     checkQueueLow();
