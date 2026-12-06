@@ -280,23 +280,20 @@ public:
 
     HRESULT STDMETHODCALLTYPE ActivateCompleted(IActivateAudioInterfaceAsyncOperation* operation) noexcept override {
         HRESULT result = E_POINTER;
+        ComPtr<IAudioClient> activatedClient;
         if (operation) {
             HRESULT activationResult = E_UNEXPECTED;
             ComPtr<IUnknown> activated;
             result = operation->GetActivateResult(&activationResult, &activated);
             if (SUCCEEDED(result)) result = activationResult;
-            if (SUCCEEDED(result)) {
-                ComPtr<IAudioClient> client;
-                result = activated.As(&client);
-                if (SUCCEEDED(result)) audioClient_ = std::move(client);
-            }
+            if (SUCCEEDED(result)) result = activated.As(&activatedClient);
         }
         {
             // ActivateCompleted runs on a COM callback thread; wait() reads on the capture
             // worker. The event signals completion, but protect the C++ objects explicitly too.
             std::lock_guard lock(resultMutex_);
             result_ = result;
-            if (SUCCEEDED(result)) audioClient_ = std::move(client);
+            if (SUCCEEDED(result)) audioClient_ = std::move(activatedClient);
         }
         if (event_) SetEvent(event_);
         return S_OK;
