@@ -289,8 +289,18 @@ void testPayload() {
     std::printf("        %s, %zu files, %llu -> %zu bytes (algorithm %u)\n", info.version.c_str(), info.files.size(),
                 static_cast<unsigned long long>(info.totalSize), embedded.size(), info.algorithm);
     CHECK(info.version == appVersion);
-    CHECK(info.files.size() == 4 && info.files[0].name == "ShadeTube.exe" && info.files[1].name == "LICENSE.txt" &&
+    const bool hasSparseIdentity = info.files.size() == 10;
+    CHECK(info.files.size() == 4 || hasSparseIdentity);
+    CHECK(info.files.size() >= 4 && info.files[0].name == "ShadeTube.exe" && info.files[1].name == "LICENSE.txt" &&
           info.files[2].name == "THIRD_PARTY_NOTICES.md" && info.files[3].name == "OFL.txt");
+    if (hasSparseIdentity) {
+        CHECK(info.files[4].name == "ShadeTube.Identity.msix");
+        CHECK(info.files[5].name == "ShadeTube.Developer.cer");
+        CHECK(info.files[6].name == "register-sparse-package.ps1");
+        CHECK(info.files[7].name == "StoreLogo.png");
+        CHECK(info.files[8].name == "Square150x150Logo.png");
+        CHECK(info.files[9].name == "Square44x44Logo.png");
+    }
     const fs::path out = root() / "payload-embedded";
     const auto t0 = std::chrono::steady_clock::now();
     try {
@@ -302,6 +312,14 @@ void testPayload() {
     std::printf("        unpacked in %lld ms\n",
                 static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
     CHECK(readAll(out / "ShadeTube.exe") == readAll(ST_APP_EXE));
+    if (hasSparseIdentity) {
+        CHECK(present(out / "ShadeTube.Identity.msix"));
+        CHECK(present(out / "ShadeTube.Developer.cer"));
+        CHECK(present(out / "register-sparse-package.ps1"));
+        CHECK(present(out / "StoreLogo.png"));
+        CHECK(present(out / "Square150x150Logo.png"));
+        CHECK(present(out / "Square44x44Logo.png"));
+    }
     bool verified = true;
     try {
         up::verifyExe(out / "ShadeTube.exe", info.version);
