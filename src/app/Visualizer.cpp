@@ -559,7 +559,10 @@ void Visualizer::paintWave(Canvas& c, const Rect& area, float alpha) {
             // zero crossing; tapering the entire 24 ms window made the centre unnaturally bulge.
             pts[k++] = {area.x + u * area.w, y0 - w[j] * A * gain};
         }
-        if (step > 1 && (n - 1) % step != 0) pts[k++] = {area.right(), y0};   // the end on the line
+        if (step > 1 && (n - 1) % step != 0) {
+            const float last = w[n - 1];
+            pts[k++] = {area.right(), y0 - last * A * gain};
+        }
         return k;
     };
     const float trailAlpha[kTrail] = {0.17f, 0.075f, 0.03f};
