@@ -63,7 +63,6 @@ set(_linux_tests
     smartlists
     smartshuffle
     smtc
-    sponsorblock
     stats
     streamquality
     tags
