@@ -98,6 +98,7 @@ private:
     std::atomic<uint64_t> playbackModesHandlerGeneration_{0};
     std::jthread worker_;
     audio::Spectrum visualizerSpectrum_;
+    std::atomic<int64_t> visualizerLastSampleMs_{0};
     std::jthread visualizerCaptureWorker_;
     std::atomic<bool> visualizerCaptureRequested_{false};
     std::atomic<uint64_t> visualizerRequestGeneration_{0};
