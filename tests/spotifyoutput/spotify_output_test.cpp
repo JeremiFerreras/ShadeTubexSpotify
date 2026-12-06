@@ -230,7 +230,7 @@ void testRemoteOutputContract() {
     CHECK(output->opened.size() == 2);
     CHECK(output->opened[1].uri == second.id);
 
-    // Previous and next are ShadeTube queue operations, not Spotify's native queue controls.
+    // When a local item exists, Previous and Next follow the ShadeTube queue rather than native Spotify history.
     player.previous();
     drainUi();
     CHECK(player.current() && player.current()->id == first.id);

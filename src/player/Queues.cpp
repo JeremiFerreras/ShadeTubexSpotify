@@ -228,7 +228,7 @@ QueueState QueueSet::stateFromJson(const json& j) {
     if (!j.is_object()) return s;
     const auto itemsIt = j.find("items");
     if (itemsIt == j.end() || !itemsIt->is_array()) return s;
-    // Play order as saved; items without a name are dropped (the slot is found again by the current song's id).
+    // Play order as saved; nameless or unplayable items are dropped (the slot is re-found by the current song's id).
     std::vector<Track> played;
     std::vector<int64_t> ranks;
     bool ranked = true;

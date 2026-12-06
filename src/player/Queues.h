@@ -35,7 +35,7 @@ struct QueueState {
 
     bool empty() const { return pos < 0 || pos >= static_cast<int>(order.size()); }
     // A broken state (an order that isn't a permutation of the items, a slot outside it) becomes the items in their
-    // order, the slot clamped; items without a name go. Returns false when nothing playable is left (an empty queue).
+    // order, the slot clamped; nameless or unplayable items go. Returns false when nothing playable is left.
     bool normalize();
 };
 

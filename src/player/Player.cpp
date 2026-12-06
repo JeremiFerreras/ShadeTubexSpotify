@@ -1415,9 +1415,16 @@ void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
         refreshed.id = previous.id;
         refreshed.spotifyUri = previous.spotifyUri;
         if (refreshed.album.id.empty()) refreshed.album.id = previous.album.id;
+        if (refreshed.album.name.empty()) refreshed.album.name = previous.album.name;
         if (refreshed.album.images.empty()) refreshed.album.images = previous.album.images;
-        if (refreshed.artists.empty()) refreshed.artists = previous.artists;
+        // GSMTC artist names have no catalog IDs. Keep the richer catalog refs when available.
+        if (!previous.artists.empty()) refreshed.artists = previous.artists;
         if (refreshed.durationMs <= 0) refreshed.durationMs = previous.durationMs;
+        if (refreshed.trackNumber <= 0) refreshed.trackNumber = previous.trackNumber;
+        refreshed.explicitContent = previous.explicitContent;
+        refreshed.addedAt = previous.addedAt;
+        refreshed.listenCount = previous.listenCount;
+        refreshed.isrcs = previous.isrcs;
         refreshed.playable = previous.playable;
         refreshed.queued = previous.queued;
         refreshed.recommended = previous.recommended;

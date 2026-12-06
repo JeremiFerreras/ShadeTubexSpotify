@@ -98,7 +98,7 @@ private:
     std::atomic<int64_t> durationMs_{0};
     std::atomic<float> volume_{1.f};
     std::atomic<bool> playing_{false};
-    // Short-lived window-hiding deadline after startup or Spotify URI activation.
+    // Grace deadline used for faster window-hiding polls after startup or Spotify URI activation.
     std::atomic<uint64_t> hideWindowsUntilMs_{0};
     std::chrono::steady_clock::time_point positionAt_{};
     bool volumeDirty_ = true;
