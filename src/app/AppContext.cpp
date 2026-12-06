@@ -975,8 +975,7 @@ void showDownloadFolderMenu(const std::vector<Track>& tracks, gfx::Point windowP
 void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const std::string& playlistId,
                    const std::string& recommendKey, std::function<void(const std::vector<Track>&)> removeRows) {
     if (picked.empty()) return;
-    // Internet radio stations and podcast episodes are no songs: nothing to download here, match on YouTube, like,
-    // block or add to a playlist. A station or an episode gets its own menu; in a mixed selection they are left out.
+    // Internet radio stations and podcast episodes are not Spotify tracks. A station or episode gets its own menu.
     std::vector<Track> tracks;
     for (const auto& t : picked)
         if (!radio::isStationId(t.id) && !catalog::isPodcastId(t.id)) tracks.push_back(t);
