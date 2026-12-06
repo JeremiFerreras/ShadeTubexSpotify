@@ -275,7 +275,7 @@ void Player::playContextAt(std::vector<Track> tracks, int startIndex, PlayContex
     endedAtEnd_ = false;
     preloadFailed_.clear();
     clearLiveTitle();
-    startResolve(pos_, std::max<int64_t>(0, startMs), autoplay, false);
+    startResolve(pos_, std::max<int64_t>(0, startMs), autoplay);
     if (const Track* t = current(); t && onTrackChanged) onTrackChanged(*t);
     notify();
 }
@@ -992,7 +992,7 @@ void Player::loadCurrent(int64_t startMs, bool autoplay) {
     dropPrepared();
     // A podcast episode continues where it was left (asked only for a start from the beginning).
     if (startMs == 0 && startPositionFor) startMs = std::max<int64_t>(0, startPositionFor(*t));
-    startResolve(pos_, startMs, autoplay, false);
+    startResolve(pos_, startMs, autoplay);
     if (onTrackChanged) onTrackChanged(*t);
     notify();
     checkQueueLow();
@@ -1065,226 +1065,90 @@ Player::Resolution Player::resolveSong(youtube::MatchService& matcher, AudioCach
     return res;
 }
 
-void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay, bool bypassStreamCache) {
+void Player::startResolve(int orderIndex, int64_t startMs, bool autoplay) {
+    if (orderIndex < 0 || orderIndex >= static_cast<int>(order_.size())) return;
     if (resolveCts_) resolveCts_->cancel();
     resolveCts_ = std::make_shared<YoutubeExplode::CancellationTokenSource>();
+
     const uint64_t tag = ++tagCounter_;
     currentTag_ = tag;
     status_ = Status::Resolving;
-    match_.reset();
+    spotifyResolvePaused_ = false;
+    live_ = direct_ = currentLocal_ = false;
     currentCacheKey_.clear();
     loadStartedAt_ = autoplay ? tickMs() : 0;
-    loadVia_ = "network";
+    loadVia_ = "Spotify Desktop";
     pendingSeekMs_ = startMs > 0 ? startMs : -1;
-    outStop();   // release the previous track's buffers right away
+    outStop();
 
     const Track track = items_[order_[orderIndex]];
-
-    // Spotify Desktop is the audio backend on Windows. Spotify-backed rows are sent by URI;
-    // they must never enter local-file / podcast / YouTube stream resolution.
-    if (remote_ && !remote_->requiresStream()) {
-        spotifyResolvePaused_ = false;
-        live_ = false;
-        direct_ = false;
-        currentLocal_ = false;
-        match_.reset();
-        stream_ = {};
-        currentCacheKey_.clear();
-        loadVia_ = "Spotify Desktop";
-        const std::string& existingUri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
-
-        auto failSpotifyResolve = [this, tag, track](const std::string& error) {
-            if (tag != currentTag_) return;
-            lastError_ = error;
-            status_ = Status::Error;
-            pendingSeekMs_ = -1;
-            ST_LOG_WARN("player", "Spotify Desktop could not resolve \"{}\": {}", track.name, error);
-            if (onError) onError(tr(L"Spotify Desktop could not find a safe match — moving to the next track"));
-            notify();
-            scheduleErrorAdvance();
-        };
-        auto openSpotify = [this, tag, orderIndex, startMs, autoplay, track](const std::string& uri) {
-            if (tag != currentTag_ || !validSpotifyTrackUri(uri)) return;
-            // Persist the resolved URI on the queue item so saved queues and later replays do not repeat the lookup.
-            if (orderIndex >= 0 && orderIndex < static_cast<int>(order_.size())) {
-                const int itemIndex = order_[orderIndex];
-                if (itemIndex >= 0 && itemIndex < static_cast<int>(items_.size()) && items_[itemIndex].id == track.id)
-                    items_[itemIndex].spotifyUri = uri;
-            }
-            Track playable = track;
-            playable.spotifyUri = uri;
-            const bool shouldAutoplay = autoplay && !spotifyResolvePaused_;
-            spotifyResolvePaused_ = false;
-            status_ = Status::Buffering;
-            audio::StreamSource source;
-            source.durationMsHint = playable.durationMs;
-            source.tag = tag;
-            outOpen(source, playable, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, shouldAutoplay);
-            notify();
-        };
-
-        if (validSpotifyTrackUri(existingUri)) {
-            openSpotify(existingUri);
-            notify();
-            return;
-        }
-
-        // Only the injected canonical resolver may bridge source IDs to Spotify. It returns empty when no unique
-        // MusicBrainz recording match exists; this branch never falls through to local files or YouTube audio.
-        if (!spotifyUriResolver) {
-            failSpotifyResolve("The Spotify Desktop output requires a valid Spotify track URI or a configured MBID resolver");
-            return;
-        }
-        const auto token = resolveCts_->token();
-        const auto resolver = spotifyUriResolver;
-        async(
-            Priority::High, life_.ref(), [resolver, track, token] { return resolver(track, token); },
-            [this, tag, failSpotifyResolve, openSpotify](Result<std::string> result) {
-                if (tag != currentTag_) return;
-                if (!result) {
-                    const std::string error = result.errorMessage();
-                    if (error.find("canceled") != std::string::npos) return;
-                    failSpotifyResolve(error);
-                    return;
-                }
-                if (!validSpotifyTrackUri(*result)) {
-                    failSpotifyResolve("No unique Spotify track match was returned for this source recording");
-                    return;
-                }
-                openSpotify(*result);
-            });
-        notify();
-        return;
-    }
-
-    // Internet radio: an endless stream straight from the station (no match, no duration; a start position only
-    // matters to tracks, so a restored station resumes live).
-    const std::optional<LiveStream> live = liveStreamFor ? liveStreamFor(track) : std::nullopt;
-    live_ = live.has_value();
-    direct_ = false;
-    if (live) {
-        currentLocal_ = false;
-        loadVia_ = "station";
-        stream_ = {};
+    auto failSpotifyResolve = [this, tag, track](const std::string& error) {
+        if (tag != currentTag_) return;
+        lastError_ = error;
+        status_ = Status::Error;
         pendingSeekMs_ = -1;
-        status_ = Status::Buffering;
-        audio::StreamSource s;
-        s.url = live->url;
-        s.mimeType = live->mimeType;
-        s.live = true;
-        s.allowLocalNetwork = live->allowLocalNetwork;
-        s.tag = tag;
-        outOpen(s, track, 0, autoplay);
+        ST_LOG_WARN("player", "Spotify Desktop could not resolve \"{}\": {}", track.name, error);
+        if (onError) onError(tr(L"Spotify Desktop could not find a safe match — moving to the next track"));
         notify();
-        return;
-    }
-
-    // Offline: a downloaded track plays straight from its file — no YouTube match/stream.
-    const std::wstring localPath = localFileFor ? localFileFor(track.id) : std::wstring{};
-    currentLocal_ = !localPath.empty();
-    if (!localPath.empty()) {
-        match_.reset();
-        stream_ = {};
-        loadVia_ = "file";
-        status_ = Status::Buffering;
-        audio::StreamSource s = localSource(localPath, tag, track.durationMs);
-        s.speed = speedFor(track);
-        s.transition = transitionFor(track);
-        s.speech = speechOf(track);
-        outOpen(s, track, startMs, autoplay);
-        notify();
-        return;
-    }
-
-    // Podcast episode: its own media URL (redirects resolved on a worker first), no YouTube match.
-    if (std::optional<DirectStream> direct = directStreamFor ? directStreamFor(track) : std::nullopt) {
-        direct_ = true;
-        match_.reset();
-        stream_ = {};
-        loadVia_ = "feed";
-        auto open = [this, tag, startMs, autoplay, track, durationMs = track.durationMs, speed = speedFor(track),
-                     speech = speechOf(track)](const DirectStream& d) {
-            status_ = Status::Buffering;
-            audio::StreamSource s;
-            s.url = d.url;
-            s.mimeType = d.mimeType;
-            s.contentLength = d.contentLength;
-            s.durationMsHint = durationMs;
-            s.tag = tag;
-            s.speed = speed;
-            s.speech = speech;
-            s.userAgent = d.userAgent;
-            // A seek made while it resolved (seek() keeps it in pendingSeekMs_) wins over the position it started for.
-            outOpen(s, track, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, autoplay);
-            notify();
-        };
-        if (!direct->resolve) {
-            open(*direct);
-            return;
+        scheduleErrorAdvance();
+    };
+    auto openSpotify = [this, tag, orderIndex, startMs, autoplay, track](const std::string& uri) {
+        if (tag != currentTag_ || !validSpotifyTrackUri(uri)) return;
+        // Persist the verified URI so saved queues and later replays do not repeat the lookup.
+        if (orderIndex >= 0 && orderIndex < static_cast<int>(order_.size())) {
+            const int itemIndex = order_[orderIndex];
+            if (itemIndex >= 0 && itemIndex < static_cast<int>(items_.size()) && items_[itemIndex].id == track.id)
+                items_[itemIndex].spotifyUri = uri;
         }
-        auto token = resolveCts_->token();
-        async(
-            Priority::High, life_.ref(), [resolve = direct->resolve, token] { return resolve(token); },
-            [this, tag, open, track](Result<DirectStream> r) {
-                if (tag != currentTag_) return;   // superseded
-                if (r) {
-                    open(*r);
-                    return;
-                }
-                const std::string err = r.errorMessage();
-                if (err.find("canceled") != std::string::npos) return;
-                lastError_ = err;
-                status_ = Status::Error;
-                pendingSeekMs_ = -1;
-                ST_LOG_WARN("player", "episode \"{}\" unavailable: {}", track.name, err);
-                if (onError) onError(tr(L"Bölüm çalınamadı — sonrakine geçiliyor"));
-                notify();
-                scheduleErrorAdvance();
-            });
+        Track playable = track;
+        playable.spotifyUri = uri;
+        const bool shouldAutoplay = autoplay && !spotifyResolvePaused_;
+        spotifyResolvePaused_ = false;
+        status_ = Status::Buffering;
+        audio::StreamSource source;
+        source.durationMsHint = playable.durationMs;
+        source.tag = tag;
+        outOpen(source, playable, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, shouldAutoplay);
+        notify();
+    };
+
+    if (!remote_ || remote_->requiresStream()) {
+        failSpotifyResolve("Spotify Desktop is the only supported playback output in this build");
+        return;
+    }
+
+    const std::string& existingUri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
+    if (validSpotifyTrackUri(existingUri)) {
+        openSpotify(existingUri);
         notify();
         return;
     }
 
-    const bool webm = webmAllowed() && Settings::get().quality == AudioQuality::High;
-    const bool low = Settings::get().quality == AudioQuality::Normal;
-    auto token = resolveCts_->token();
-    auto* matcher = &matcher_;
+    // The metadata resolver must return one verified Spotify track URI. No YouTube, local-file,
+    // third-party stream, episode or download fallback is permitted in this playback target.
+    if (!spotifyUriResolver) {
+        failSpotifyResolve("The selected item has no Spotify track URI and no canonical Spotify resolver is configured");
+        return;
+    }
+    const auto token = resolveCts_->token();
+    const auto resolver = spotifyUriResolver;
     async(
-        Priority::High, life_.ref(),
-        [matcher, cache = cache_, track, webm, low, token, bypassStreamCache, canWebm = webmAllowed(),
-         drop = std::exchange(dropCacheKey_, {})]() {
-            if (cache && !drop.empty()) cache->remove(drop);
-            return resolveSong(*matcher, cache, track, webm, low, bypassStreamCache, canWebm, token);
-        },
-        [this, tag, startMs, autoplay, track](Result<Resolution> r) {
-            if (tag != currentTag_) return;   // superseded
-            if (!r) {
-                const std::string err = r.errorMessage();
-                if (err.find("canceled") != std::string::npos) return;
-                lastError_ = err;
-                status_ = Status::Error;
-                pendingSeekMs_ = -1;
-                ST_LOG_WARN("player", "resolve failed for \"{}\": {}", track.name, err);
-                if (onError)
-                    onError(i18n::format(tr(L"\"{}\" için YouTube eşleşmesi bulunamadı"), {toWide(track.name)}));
-                notify();
-                scheduleErrorAdvance();   // skip ahead after a short pause so the user sees what happened
+        Priority::High, life_.ref(), [resolver, track, token] { return resolver(track, token); },
+        [this, tag, failSpotifyResolve, openSpotify](Result<std::string> result) {
+            if (tag != currentTag_) return;
+            if (!result) {
+                const std::string error = result.errorMessage();
+                if (error.find("canceled") != std::string::npos) return;
+                failSpotifyResolve(error);
                 return;
             }
-            match_ = r->r.match;
-            stream_ = r->r.stream;
-            currentCacheKey_ = r->cacheKey;
-            if (!r->cacheKey.empty()) {
-                loadVia_ = "song cache";
-                ST_LOG_INFO("player", "\"{}\" plays from the song cache ({}, {} KB)", track.name, r->cacheKey, r->r.stream.contentLength >> 10);
+            if (!validSpotifyTrackUri(*result)) {
+                failSpotifyResolve("No unique Spotify track match was returned for this source recording");
+                return;
             }
-            status_ = Status::Buffering;
-            audio::StreamSource s = sourceFor(*r, tag, track.durationMs, true);
-            s.speed = speedFor(track);
-            s.transition = transitionFor(track);
-            outOpen(s, track, pendingSeekMs_ >= 0 ? pendingSeekMs_ : startMs, autoplay);   // a seek made meanwhile wins
-            notify();
+            openSpotify(*result);
         });
+    notify();
 }
 
 void Player::maybePrefetch() {
@@ -1409,7 +1273,7 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
                 loaded ? (wasPlaying && keepPlaying ? ", playing on" : ", paused") : "");
     if (loaded) {
         const int keepRetries = retries_;
-        startResolve(pos_, at, wasPlaying && keepPlaying, false);
+        startResolve(pos_, at, wasPlaying && keepPlaying);
         retries_ = keepRetries;
     } else if (current() && !live_ && at > 0) {
         pendingSeekMs_ = at;   // a restored / stopped item: play starts it there
