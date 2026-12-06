@@ -30,7 +30,13 @@ The upstream repository's default branch was last updated at commit [18823547](h
 5. Do not enable `-block_update_on` by default. Blocking client updates can leave Spotify outdated; only choose it knowingly.
 6. Use SpotX's official `Uninstall.bat` or its documented reinstall procedure to roll back the patch.
 
-ShadeTube does **not** download or execute SpotX automatically, does not patch Spotify files, and does not change Spotify's update policy. This keeps SpotX's patching and rollback under the user's control.
+ShadeTube now exposes **Settings → Playback → SpotX — Spotify ad blocking** on Windows. Its button opens the official installation/update guide. This is intentionally a hand-off, not an in-app patcher: ShadeTube does **not** download or execute SpotX, alter Spotify files, or change Spotify's update policy. The user reviews and runs the official installer manually and can use SpotX's documented uninstall path to roll back.
+
+## ShadeTube visualizer
+
+The existing four visualizer modes (spectrum bars, ring, waveform and aurora) can now read Spotify Desktop's rendered audio through Windows process-loopback capture. The capture identifies the active Spotify audio-session process and targets its Spotify parent process tree, including renderer children. It does not capture the system mix or other applications' audio.
+
+Capture starts only while the ShadeTube visualizer is open and Spotify Desktop playback is confirmed active. It stops when the visualizer closes, playback pauses, the session is lost, or the app shuts down. Captured samples stay in memory and are not written to disk or transmitted. The Windows process-loopback API requires Windows 10 build 20348 or later; on earlier builds or when activation fails, Spotify playback continues without live visualizer samples.
 
 ## Audio quality boundary
 
