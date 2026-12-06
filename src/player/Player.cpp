@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cwctype>
 #include <fstream>
 #include <random>
@@ -48,6 +49,27 @@ bool validSpotifyTrackUri(std::string_view uri) {
     return std::all_of(id.begin(), id.end(), [](unsigned char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     });
+}
+
+std::string normalizedTrackText(std::string_view value) {
+    std::string out;
+    out.reserve(value.size());
+    for (const unsigned char ch : value)
+        if (std::isalnum(ch)) out.push_back(static_cast<char>(std::tolower(ch)));
+    return out;
+}
+
+bool sameRemoteTrack(const Track& existing, const Track& observed) {
+    const std::string& aUri = existing.spotifyUri.empty() ? existing.id : existing.spotifyUri;
+    const std::string& bUri = observed.spotifyUri.empty() ? observed.id : observed.spotifyUri;
+    if (validSpotifyTrackUri(aUri) && validSpotifyTrackUri(bUri)) return aUri == bUri;
+
+    const std::string aTitle = normalizedTrackText(existing.name);
+    const std::string bTitle = normalizedTrackText(observed.name);
+    if (aTitle.empty() || aTitle != bTitle) return false;
+    const std::string aArtist = normalizedTrackText(existing.artistLine());
+    const std::string bArtist = normalizedTrackText(observed.artistLine());
+    return !aArtist.empty() && aArtist == bArtist;
 }
 } // namespace
 
@@ -565,13 +587,14 @@ void Player::cycleRepeat() {
 }
 
 void Player::setVolume(float v) {
-    if (remote_) {   // the device's own volume; this PC's stays as it was
+    v = std::clamp(v, 0.f, 1.f);
+    Settings::get().volume = v;
+    Settings::get().markDirty();
+    if (remote_) {   // the remote service's volume; this PC's stays as it was
         remote_->setVolume(v);
         return;
     }
     engine_->setVolume(v);
-    Settings::get().volume = v;
-    Settings::get().markDirty();
 }
 
 // --- transport ----------------------------------------------------------------------------------------
@@ -683,6 +706,10 @@ void Player::seek(int64_t ms) {
 void Player::next() {
     if (filtered(Command::Next)) return;
     failStreak_ = 0;
+    if (current() && remote_ && !remote_->requiresStream() && playableFrom(pos_ + 1, 1) < 0) {
+        remote_->skipNext();
+        return;
+    }
     advance(true);
 }
 
@@ -691,9 +718,17 @@ void Player::previous() {
     failStreak_ = 0;
     const int prev = pos_ > 0 ? playableFrom(pos_ - 1, -1) : -1;
     if (live_ && prev < 0) return;   // a station has no start to go back to
-    if (!live_ && (positionMs() > 3000 || prev < 0)) {
+    if (!live_ && positionMs() > 3000) {
         seek(0);
         if (status_ == Status::Paused) play();
+        return;
+    }
+    if (!live_ && prev < 0) {
+        if (remote_ && !remote_->requiresStream()) remote_->skipPrevious();
+        else {
+            seek(0);
+            if (status_ == Status::Paused) play();
+        }
         return;
     }
     pos_ = prev;
@@ -1312,34 +1347,53 @@ void Player::setRemoteOutput(std::shared_ptr<RemoteOutput> output, bool keepPlay
 void Player::onRemoteTrackChanged(const Track& track, uint64_t tag) {
     if (!remote_ || remote_->requiresStream() || tag == 0 || tag != currentTag_ || track.name.empty()) return;
 
-    auto sameTrack = [&](const Track& item) {
-        const std::string& wanted = track.spotifyUri.empty() ? track.id : track.spotifyUri;
-        const std::string& existing = item.spotifyUri.empty() ? item.id : item.spotifyUri;
-        return !wanted.empty() && existing == wanted;
-    };
-
     int slot = -1;
-    for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
-        if (sameTrack(items_[order_[i]])) {
+    // First follow a catalog item Spotify selected (including native Previous through history).
+    for (int i = 0; i < static_cast<int>(order_.size()); ++i) {
+        if (sameRemoteTrack(items_[order_[i]], track)) {
             slot = i;
             break;
         }
     }
 
     if (slot >= 0) {
-        // Preserve queue flags while refreshing Spotify's live metadata.
         Track refreshed = track;
-        refreshed.queued = items_[order_[slot]].queued;
-        refreshed.recommended = items_[order_[slot]].recommended;
+        const Track& previous = items_[order_[slot]];
+        // GSMTC gives us display metadata, not a Spotify URI. Preserve the catalog identity and
+        // playable URI when matching an item already known to ShadeTube.
+        refreshed.id = previous.id;
+        refreshed.spotifyUri = previous.spotifyUri;
+        if (refreshed.album.id.empty()) refreshed.album.id = previous.album.id;
+        if (refreshed.album.images.empty()) refreshed.album.images = previous.album.images;
+        if (refreshed.artists.empty()) refreshed.artists = previous.artists;
+        if (refreshed.durationMs <= 0) refreshed.durationMs = previous.durationMs;
+        refreshed.playable = previous.playable;
+        refreshed.queued = previous.queued;
+        refreshed.recommended = previous.recommended;
         items_[order_[slot]] = std::move(refreshed);
         pos_ = slot;
-    } else if (pos_ >= 0 && pos_ < static_cast<int>(order_.size()) && sameTrack(items_[order_[pos_]])) {
-        Track refreshed = track;
-        refreshed.queued = items_[order_[pos_]].queued;
-        refreshed.recommended = items_[order_[pos_]].recommended;
-        items_[order_[pos_]] = std::move(refreshed);
     } else {
-        items_.push_back(track);
+        // Spotify Autoplay normally wins when the user has merely browsed an album or playlist.
+        // A deliberate "Play Next" / queue addition from ShadeTube remains higher priority.
+        int queuedSlot = -1;
+        for (int i = std::max(pos_ + 1, 0); i < static_cast<int>(order_.size()); ++i) {
+            const Track& candidate = items_[order_[i]];
+            if (candidate.queued && candidate.playable && !skipped(i)) {
+                queuedSlot = i;
+                break;
+            }
+        }
+        if (queuedSlot >= 0) {
+            pos_ = queuedSlot;
+            loadCurrent(0, true);
+            return;
+        }
+
+        // Spotify selected a recommendation that ShadeTube cannot reopen by URI. Display it,
+        // but don't fabricate an ID or pretend it is a playable catalog item.
+        Track external = track;
+        external.playable = false;
+        items_.push_back(std::move(external));
         order_.push_back(static_cast<int>(items_.size()) - 1);
         pos_ = static_cast<int>(order_.size()) - 1;
     }

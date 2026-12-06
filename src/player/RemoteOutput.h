@@ -32,6 +32,9 @@ public:
     // Player::RepeatMode values are passed as 0=Off, 1=All/Context, 2=One/Track.
     virtual void setRepeatMode(int mode) { (void)mode; }
     virtual void addToQueue(const catalog::Track& track) { (void)track; }
+    // Skip through the service's own playback context when it owns Autoplay / recommendations.
+    virtual void skipNext() {}
+    virtual void skipPrevious() {}
 
     // Starts `source` (its tag identifies it) at `startMs`, playing or paused. A live source is a station (no seeking,
     // no end). Replaces what played.

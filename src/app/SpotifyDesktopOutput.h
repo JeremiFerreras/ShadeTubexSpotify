@@ -9,6 +9,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -27,6 +28,12 @@ public:
     SpotifyDesktopOutput& operator=(const SpotifyDesktopOutput&) = delete;
 
     void setEvents(audio::EngineEvents events) override;
+    void setTrackChangedHandler(std::function<void(const catalog::Track&, uint64_t)> handler) override;
+    bool handlesAutoplay() const override { return true; }
+    void setShuffle(bool enabled) override;
+    void setRepeatMode(int mode) override;
+    void skipNext() override;
+    void skipPrevious() override;
     void open(const audio::StreamSource& source, const catalog::Track& track, int64_t startMs, bool autoplay) override;
     void preload(const audio::StreamSource& source, const catalog::Track& track) override;
     void clearPreload() override;
@@ -70,12 +77,14 @@ private:
     void emitState(audio::State state, uint64_t tag);
     void emitEnded(uint64_t tag);
     void emitError(uint64_t tag, const std::string& message);
+    void emitTrackChanged(catalog::Track track, uint64_t tag);
 
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<Command> commands_;
     std::optional<Request> request_;
     audio::EngineEvents events_;
+    std::function<void(const catalog::Track&, uint64_t)> trackChangedHandler_;
     std::jthread worker_;
 
     std::atomic<uint64_t> tag_{0};
@@ -89,6 +98,9 @@ private:
     bool volumeDirty_ = true;
     uint64_t nextGeneration_ = 0;
     std::atomic<int> lastPublishedState_{-1};
+    std::atomic<bool> shuffleEnabled_{false};
+    std::atomic<int> repeatMode_{0}; // Player::RepeatMode: 0=Off, 1=All, 2=One
+    std::atomic<uint64_t> modesGeneration_{1};
 };
 
 } // namespace st::app

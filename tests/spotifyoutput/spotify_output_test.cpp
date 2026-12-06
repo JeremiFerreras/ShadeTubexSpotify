@@ -53,6 +53,15 @@ struct OpenCall {
 class FakeSpotifyOutput final : public RemoteOutput {
 public:
     void setEvents(st::audio::EngineEvents events) override { events_ = std::move(events); }
+    void setTrackChangedHandler(std::function<void(const Track&, uint64_t)> handler) override {
+        trackChangedHandler_ = std::move(handler);
+    }
+    bool handlesAutoplay() const override { return true; }
+    void setShuffle(bool enabled) override { shuffleEnabled = enabled; }
+    void setRepeatMode(int mode) override { repeatMode = mode; }
+    void addToQueue(const Track& track) override { addedToSpotifyQueue.push_back(track.id); }
+    void skipNext() override { ++skipNextCalls; }
+    void skipPrevious() override { ++skipPreviousCalls; }
 
     void open(const st::audio::StreamSource& source, const Track& track, int64_t startMs, bool autoplay) override {
         const std::string uri = track.spotifyUri.empty() ? track.id : track.spotifyUri;
@@ -118,6 +127,9 @@ public:
         if (events_.onError && tag)
             events_.onError(st::audio::ErrorKind::Other, "simulated remote failure", tag);
     }
+    void reportTrackChanged(const Track& track) {
+        if (trackChangedHandler_ && tag_) trackChangedHandler_(track, tag_);
+    }
 
     std::vector<OpenCall> opened;
     int preloadCalls = 0;
@@ -125,6 +137,11 @@ public:
     int playCalls = 0;
     int pauseCalls = 0;
     int seekCalls = 0;
+    int skipNextCalls = 0;
+    int skipPreviousCalls = 0;
+    bool shuffleEnabled = false;
+    int repeatMode = 0;
+    std::vector<std::string> addedToSpotifyQueue;
 
 private:
     void emitState(st::audio::State state, uint64_t tag) {
@@ -132,6 +149,7 @@ private:
     }
 
     st::audio::EngineEvents events_;
+    std::function<void(const Track&, uint64_t)> trackChangedHandler_;
     uint64_t tag_ = 0;
     int64_t positionMs_ = 0;
     int64_t durationMs_ = 0;
@@ -162,6 +180,13 @@ void testRemoteOutputContract() {
     Player player(matcher);
     auto output = std::make_shared<FakeSpotifyOutput>();
     player.setRemoteOutput(output, false);
+    player.setShuffle(true);
+    CHECK(output->shuffleEnabled);
+    player.setShuffle(false);
+    player.setRepeat(Player::RepeatMode::All);
+    CHECK(output->repeatMode == 1);
+    player.setRepeat(Player::RepeatMode::Off);
+    CHECK(output->repeatMode == 0);
 
     int errorCount = 0;
     std::wstring lastError;
@@ -180,6 +205,9 @@ void testRemoteOutputContract() {
     CHECK(output->opened.size() == 1);
     CHECK(output->opened[0].uri == first.id);
     CHECK(output->opened[0].streamUrl.empty());
+    player.previous(); // no previous item inside ShadeTube: use Spotify's own history
+    drainUi();
+    CHECK(output->skipPreviousCalls == 1);
     CHECK(output->opened[0].tag != 0);
 
     const uint64_t firstGenerationTag = output->opened[0].tag;
@@ -219,6 +247,7 @@ void testRemoteOutputContract() {
     CHECK(output->positionMs() == 500);
     player.setVolume(0.37f);
     CHECK(std::abs(player.volume() - 0.37f) < 0.001f);
+    CHECK(std::abs(st::Settings::get().volume - 0.37f) < 0.001f);
 
     // A natural end advances the app-owned queue and opens the next Spotify URI.
     output->finishCurrent();
@@ -231,6 +260,36 @@ void testRemoteOutputContract() {
     // This output has no media stream: even near the end, Player must not ask it to preload one.
     drainUi(1300);
     CHECK(output->preloadCalls == 0);
+
+    // Spotify Autoplay chooses the next recommendation when ShadeTube has no manual queue item.
+    // A deliberate user queue item must take priority, but the ordinary playlist context must not.
+    const Track queued = spotifyTrack("spotify:track:5555555555555555555555", "Queued by user");
+    player.enqueue({queued});
+    drainUi();
+    CHECK(!output->addedToSpotifyQueue.empty());
+    Track recommendation;
+    recommendation.id = "spotify:external:recommendation";
+    recommendation.name = "Spotify Autoplay recommendation";
+    recommendation.artists = {{ "", "Spotify Artist" }};
+    recommendation.playable = false;
+    const size_t beforeQueuedHandoff = output->opened.size();
+    output->reportTrackChanged(recommendation);
+    drainUi();
+    CHECK(player.current() && player.current()->id == queued.id);
+    CHECK(output->opened.size() == beforeQueuedHandoff + 1);
+    CHECK(output->opened.back().uri == queued.id);
+
+    // With the manual queue exhausted, show the Spotify-selected recommendation instead of advancing
+    // to a separate ShadeTube recommendation or replaying the previous catalog track.
+    const size_t beforeAutoplayHandoff = output->opened.size();
+    output->reportTrackChanged(recommendation);
+    drainUi();
+    CHECK(player.current() && player.current()->id == recommendation.id);
+    CHECK(player.current() && !player.current()->playable);
+    CHECK(output->opened.size() == beforeAutoplayHandoff);
+    player.next();
+    drainUi();
+    CHECK(output->skipNextCalls == 1);
 
     int localLookups = 0;
     player.localFileFor = [&](const std::string&) {
