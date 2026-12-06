@@ -167,20 +167,45 @@ void Player::notify() {
 
 void Player::rebuildOrder(int keepItemIndex) {
     const int n = static_cast<int>(items_.size());
-    order_.resize(n);
-    for (int i = 0; i < n; ++i) order_[i] = i;
-    if (shuffle_ && n > 1) {
-        std::mt19937 rng(std::random_device{}());
-        std::shuffle(order_.begin(), order_.end(), rng);
-        // The kept (current) item goes first so "next" walks the shuffled remainder.
-        if (keepItemIndex >= 0) {
-            auto it = std::find(order_.begin(), order_.end(), keepItemIndex);
-            std::rotate(order_.begin(), it, it + 1);
-        }
-        pos_ = keepItemIndex >= 0 ? 0 : -1;
-    } else {
-        pos_ = keepItemIndex;
+    const std::vector<int> previousOrder = order_;
+    int currentPosition = -1;
+    if (keepItemIndex >= 0) {
+        const auto current = std::find(previousOrder.begin(), previousOrder.end(), keepItemIndex);
+        if (current != previousOrder.end())
+            currentPosition = static_cast<int>(std::distance(previousOrder.begin(), current));
     }
+
+    // Keep the user's explicit queue ahead of the context when shuffle changes the rest.
+    // Preserve its displayed order, and only treat queued rows after the current slot as upcoming.
+    std::vector<int> queuedAhead;
+    std::vector<bool> isQueuedAhead(static_cast<size_t>(n), false);
+    for (int i = currentPosition + 1; i < static_cast<int>(previousOrder.size()); ++i) {
+        const int item = previousOrder[static_cast<size_t>(i)];
+        if (item >= 0 && item < n && item != keepItemIndex && items_[item].queued) {
+            queuedAhead.push_back(item);
+            isQueuedAhead[static_cast<size_t>(item)] = true;
+        }
+    }
+
+    // Restore the context's insertion order when shuffle is off; shuffle only that remainder
+    // when it is on. Previously played queued rows stay in this remainder, not at the queue head.
+    std::vector<int> remainder;
+    remainder.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        if (i != keepItemIndex && !isQueuedAhead[static_cast<size_t>(i)])
+            remainder.push_back(i);
+    }
+    if (shuffle_ && remainder.size() > 1) {
+        std::mt19937 rng(std::random_device{}());
+        std::shuffle(remainder.begin(), remainder.end(), rng);
+    }
+
+    order_.clear();
+    order_.reserve(static_cast<size_t>(n));
+    if (keepItemIndex >= 0 && keepItemIndex < n) order_.push_back(keepItemIndex);
+    order_.insert(order_.end(), queuedAhead.begin(), queuedAhead.end());
+    order_.insert(order_.end(), remainder.begin(), remainder.end());
+    pos_ = keepItemIndex >= 0 ? 0 : -1;
 }
 
 void Player::playContext(std::vector<Track> tracks, int startIndex, PlayContext context) {

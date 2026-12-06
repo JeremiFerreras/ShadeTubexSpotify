@@ -380,6 +380,20 @@ void testRemoteOutputContract() {
     CHECK(output->opened.size() == beforeManualPriority + 1);
     CHECK(output->opened.back().uri == manualNext.id);
 
+    // Turning shuffle off must restore the context order without moving Play Next behind it.
+    const Track shuffleFirst = spotifyTrack("spotify:track:9999999999999999999981", "Shuffle first");
+    const Track shuffleContext = spotifyTrack("spotify:track:9999999999999999999982", "Shuffle context");
+    const Track shuffleQueued = spotifyTrack("spotify:track:9999999999999999999983", "Shuffle queued");
+    player.playContext({shuffleFirst, shuffleContext}, 0, {"shuffle-queue-priority", L"Shuffle queue priority"});
+    drainUi();
+    player.enqueue({shuffleQueued});
+    drainUi();
+    player.setShuffle(true);
+    player.setShuffle(false);
+    player.next();
+    drainUi();
+    CHECK(player.current() && player.current()->id == shuffleQueued.id);
+
     // If Spotify repeats a previously played item, it must be displayed as an external selection
     // rather than rewinding the visible queue to an earlier slot.
     const Track historyOne = spotifyTrack("spotify:track:7777777777777777777777", "Previously played");
