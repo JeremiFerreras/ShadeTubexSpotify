@@ -1,7 +1,7 @@
 #pragma once
 // The rule lists' cached collections (app/RuleLists' "liked", "playlists" and "albums" sources where the app doesn't
 // hold the track lists itself): while signed in, the Spotify Liked Songs, the playlists of the library snapshot and its
-// saved albums; signed out, the saved open-catalog albums (MusicBrainz / YouTube Music). Local likes and local playlists
+// saved albums; signed out, the saved open-catalog albums (MusicBrainz). Local likes and local playlists
 // are in library.json already and are not cached here.
 //
 // Fetched only while some rule list draws from that source (setWanted), one collection at a time on a Low priority

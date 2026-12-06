@@ -188,6 +188,7 @@ JobOut runJob(Job j) {
         for (auto& t : rulesrc::readTracks(f.file)) s.items.push_back({std::move(t), f.year});
         pool.setSlice(prepare(std::move(s)));
     }
+#ifndef _WIN32
     if (j.localSet) {
         if (!j.local) {
             pool.removeSlice("local");
@@ -200,6 +201,7 @@ JobOut runJob(Job j) {
             pool.setSlice(prepare(std::move(s)));
         }
     }
+#endif
     if (j.history) {
         auto& h = *j.history;
         if (h.tracks) {
@@ -539,7 +541,9 @@ void startJob() {
     // Inputs still loading would give lists that change a moment later (counts jumping in the sidebar): wait for them
     // (their notifications kick again).
     if (((deps & DepPlays) || (src & History)) && !listenStats().loaded()) return;
+#ifndef _WIN32
     if ((src & LocalFiles) && !LocalLibrary::get().loaded()) return;
+#endif
     if ((deps & DepBpm) && !bpm::loaded()) return;
     if (source::loggedIn() && ctx().session && !ctx().session->library().loaded) return;
     const bool in = source::loggedIn() && ctx().session;
@@ -570,6 +574,7 @@ void startJob() {
         cur = fp;
         j.files.push_back({id, c.kind, c.name, c.year, c.file});
     }
+#ifndef _WIN32
     if (src & LocalFiles) {
         desired.insert("local");
         auto& ll = LocalLibrary::get();
@@ -580,6 +585,8 @@ void startJob() {
             s.sent["local"] = 1;
         }
     }
+#endif
+#ifndef _WIN32
     // Downloads: fingerprinted first (the manager notifies on every bit of progress); copied only when they changed.
     {
         uint64_t fp = kFnv;
@@ -611,6 +618,7 @@ void startJob() {
             }
         }
     }
+#endif
     // The listening history: its songs (a source) and the play statistics (facts for every song).
     const auto& stats = listenStats();
     const bool wantSlice = (src & History) != 0;
@@ -883,7 +891,12 @@ std::wstring sourceLabel(Source s) {
 std::wstring catalogLabel(Catalog c) {
     switch (c) {
     case Catalog::Spotify: return L"Spotify";
-    case Catalog::YouTube: return L"YouTube Music";
+    case Catalog::YouTube:
+#ifdef _WIN32
+        return tr(L"Diğer katalog");
+#else
+        return L"YouTube Music";
+#endif
     case Catalog::MusicBrainz: return L"MusicBrainz";
     case Catalog::Local: return tr(L"Yerel dosya");
     default: return tr(L"Diğer (içe aktarılan)");
@@ -1069,10 +1082,12 @@ void init() {
     auto& subs = s.subs;
     ctx().library.subscribe(subs.ref(), [] { kick(); });
     if (ctx().session) ctx().session->subscribe(subs.ref(), [] { kick(); });
+#ifndef _WIN32
     LocalLibrary::get().subscribe(subs.ref(), [] {
         if (LocalLibrary::get().generation() != state().sentLocalGen) kick();
     });
     ctx().downloads.subscribe(subs.ref(), [] { kick(); });
+#endif
     listenStats().subscribe(subs.ref(), [] { kick(); });
     bpm::subscribe(subs.ref(), [] { kick(); });
     genrelookup::subscribe(subs.ref(), [] { kick(); });
@@ -1186,10 +1201,14 @@ public:
         play_ = add<ui::PlayButton>(ui::PlayButton::Look::Accent);
         shuffle_ = add<Button>(ButtonKind::Secondary, tr(L"Karıştır"), "shuffle");
         edit_ = add<Button>(ButtonKind::IconOutline, L"", "sliders");
+#ifndef _WIN32
         download_ = add<Button>(ButtonKind::IconOutline, L"", "download");
+#endif
         more_ = add<Button>(ButtonKind::IconOutline, L"", "more");
         edit_->setTooltip(tr(L"Kuralları düzenle"));
+#ifndef _WIN32
         download_->setTooltip(tr(L"Şarkıları indir"));
+#endif
         more_->setTooltip(tr(L"Diğer seçenekler"));
         gfx::TextOptions wrap;
         wrap.wrap = true;
@@ -1215,7 +1234,11 @@ public:
         const float sw = shuffle_->naturalWidth();
         shuffle_->setRect({56 + 16, y + 8, sw, 40});
         float x = 56 + 16 + sw + 14;
+#ifdef _WIN32
+        for (auto* b : {edit_, more_}) {
+#else
         for (auto* b : {edit_, download_, more_}) {
+#endif
             b->setRect({x, y + 8, 40, 40});
             x += 40 + 14;
         }
@@ -1237,7 +1260,10 @@ public:
         return shared_ ? ruleCover(owner, local, shared_) : SharedCover{};
     }
 
-    Button *edit_, *download_, *more_;
+    Button *edit_, *more_;
+#ifndef _WIN32
+    Button* download_;
+#endif
 
 protected:
     void paintContent(Canvas& c) override {
@@ -1336,7 +1362,9 @@ private:
         header_->play_->onClick = [this] { playFrom(-1, false); };
         header_->shuffle_->onClick = [this] { playFrom(-1, true); };
         header_->edit_->onClick = [id = id_] { ctx().router->navigate({RouteKind::SmartList, "rule-edit:" + id}); };
+#ifndef _WIN32
         header_->download_->onClick = [this] { downloadAll(); };
+#endif
         header_->more_->onClick = [this] {
             const gfx::Rect br = header_->more_->toWindow(header_->more_->rect());
             const auto tracks = table_->displayedTracks();
@@ -1370,6 +1398,7 @@ private:
         }
     }
 
+#ifndef _WIN32
     void downloadAll() {
         std::vector<Track> todo;
         for (const auto& t : songs_.tracks)
@@ -1381,6 +1410,7 @@ private:
         ctx().downloads.enqueue(todo);
         toast(i18n::plural(L"{} şarkı indirme sırasına eklendi", static_cast<int64_t>(todo.size())));
     }
+#endif
 
     void playFrom(int displayIndex, bool shuffle) {
         auto* p = ctx().player;
@@ -1477,7 +1507,10 @@ std::wstring numberText(double v) {
 
 constexpr Field kFieldMenu[] = {Field::Title,     Field::Artist,     Field::Album,      Field::Year,     Field::Duration,
                                 Field::Bpm,       Field::Plays,      Field::Skips,      Field::LastPlayed, Field::FirstPlayed,
-                                Field::Added,     Field::LikedAt,    Field::Liked,      Field::Downloaded, Field::LocalFile,
+                                Field::Added,     Field::LikedAt,    Field::Liked,
+#ifndef _WIN32
+                                Field::Downloaded, Field::LocalFile,
+#endif
                                 Field::Explicit,  Field::Playlist,   Field::Catalog,    Field::Key,      Field::Genre};
 
 // The playlists a rule can name (what the sidebar lists): Spotify's while signed in, else the local ones.
@@ -1944,7 +1977,11 @@ private:
             sec->add<SectionHeader>(tr(L"Kaynaklar"), toUpperTr(tr(L"Şarkıların aranacağı yerler")));
             auto* row = sec->add<ui::Box>();
             std::vector<Button*> chips;
+#ifdef _WIN32
+            for (Source src : {Liked, Playlists, Albums, History}) {
+#else
             for (Source src : {Liked, Playlists, Albums, LocalFiles, Downloads, History}) {
+#endif
                 // Outlined pills: a check while the source is in, a plus while it is out.
                 auto* b = row->add<Button>(ButtonKind::Secondary, sourceLabel(src), (def_.sources & src) ? "check" : "plus");
                 b->setTooltip((def_.sources & src) ? tr(L"Kaynaklardan çıkar") : tr(L"Kaynaklara ekle"));
