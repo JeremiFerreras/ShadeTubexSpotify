@@ -883,12 +883,14 @@ void App::showShell() {
     else if (options_.route == "downloads") start = {RouteKind::Downloads};
 #endif
     else if (options_.route == "stats") start = {RouteKind::Stats};
+#ifndef _WIN32
     else if (options_.route == "local") start = {RouteKind::LocalFiles};
     else if (options_.route.rfind("local:", 0) == 0) start = {RouteKind::LocalFiles, options_.route.substr(6)};
     else if (options_.route == "radio") start = {RouteKind::Radio};
     else if (options_.route.rfind("radio:", 0) == 0) start = {RouteKind::Radio, options_.route.substr(6)};
     else if (options_.route == "podcasts") start = {RouteKind::Podcasts};
     else if (options_.route.rfind("podcasts:", 0) == 0) start = {RouteKind::Podcasts, options_.route.substr(9)};
+#endif
     else if (options_.route.rfind("smart:", 0) == 0) start = {RouteKind::SmartList, options_.route.substr(6)};
     else if (options_.route == "releases") start = {RouteKind::NewReleases};
     else if (options_.route.rfind("profile:", 0) == 0) start = {RouteKind::Profile, options_.route.substr(8)};
