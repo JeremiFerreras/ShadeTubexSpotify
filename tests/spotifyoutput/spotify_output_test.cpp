@@ -201,7 +201,7 @@ void testRemoteOutputContract() {
     st::Settings::get().preloadNext = true;
 
     st::youtube::MatchService matcher{YoutubeExplode::YoutubeClient()};
-    Player player(matcher);
+    Player player(&matcher);
     auto output = std::make_shared<FakeSpotifyOutput>();
     output->shuffleEnabled = true;
     output->repeatMode = 2;
