@@ -576,8 +576,10 @@ std::wstring takeGenre(const std::wstring& text, std::string& key) {
 
 TrackTable::TrackTable(Options opts) : opts_(opts) {
     focusable = true;
+#ifndef _WIN32
     // The "downloaded" marks follow the downloads (rows re-read theirs; no text is rebuilt).
     ctx().downloads.subscribe(life_.ref(), [this] { ++dlRev_; });
+#endif
     // New tempos (app/Bpm): the cells re-read theirs; a sort / range by BPM is applied again.
     bpm::subscribe(life_.ref(), [this] {
         if (sortKey_ == SortKey::Bpm || sortKey_ == SortKey::Key || bpmHi_ > 0) rebuildView();
@@ -923,7 +925,11 @@ TrackTable::RowText& TrackTable::rowText(int di) {
     if (rt.dlRev != dlRev_) {   // the downloads changed since: re-read the mark only
         rt.dlRev = dlRev_;
         const auto& t = tracks_[view_[di]];
+#ifndef _WIN32
         rt.downloaded = opts_.markDownloaded && !t.id.empty() && ctx().downloads.isDownloaded(t.id);
+#else
+        rt.downloaded = false;
+#endif
     }
     return rt;
 }
