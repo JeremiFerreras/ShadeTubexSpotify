@@ -540,6 +540,7 @@ App::App(LaunchOptions options) : options_(std::move(options)) {
 #ifdef _WIN32
     player_->spotifyUriResolver = [this](const catalog::Track& track, const YoutubeExplode::CancellationToken& ct) {
         if (const std::string uri = mb::spotifyTrackUriFromRecordingMbid(track.id, ct); !uri.empty()) return uri;
+        return std::string{};
     };
 #endif
     // The saved accounts first (a single-account profile migrates here): every feature reads its per-account files from
