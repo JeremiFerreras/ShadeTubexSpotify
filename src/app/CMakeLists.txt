@@ -280,7 +280,7 @@ if(WIN32)
     # windowsapp: C++/WinRT SystemMediaTransportControls (Smtc). bcrypt: MD5 for Last.fm signatures, AES-GCM / ECDH for
     # "Birlikte dinle". crypt32: DPAPI. winhttp: the MQTT WebSocket of "Birlikte dinle". secur32: the Windows display name.
     # ws2_32 + iphlpapi + qrcodegen: the phone remote control (LAN server, adapter addresses, pairing QR code).
-    target_link_libraries(ShadeTube PRIVATE st_ui st_recognize st_player st_lyrics st_musicbrainz st_spotify st_youtube st_catalog st_audio st_install st_core webview2
+    target_link_libraries(ShadeTube PRIVATE st_ui st_player st_lyrics st_musicbrainz st_spotify st_catalog st_audio st_install st_core webview2
         windowsapp bcrypt crypt32 winhttp secur32 ws2_32 iphlpapi qrcodegen mmdevapi shell32)
 else()
     # Linux (docs/DEVELOPMENT.md 3.86): the Windows-only sources out, their Linux counterparts in. GtkApplication +

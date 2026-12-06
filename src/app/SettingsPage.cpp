@@ -21,7 +21,9 @@
 #include "core/Utf.h"
 #include "gfx/ImageCache.h"
 #include "gfx/Theme.h"
+#ifndef _WIN32
 #include "player/AudioCache.h"
+#endif
 #include "spotify/Session.h"
 #include "ui/Controls.h"
 #include "ui/Popups.h"
@@ -642,7 +644,9 @@ private:
                     if (!ref.expired()) build();
                 });
             };
+#ifndef _WIN32
             buildSongCacheRows(c);
+#endif
         }
 
         c = card("remote", "wifi", tr(L"Telefondan kumanda"), tr(L"Aynı ağdaki telefonundan ShadeTube'u yönet"));
@@ -666,6 +670,7 @@ private:
         contentReady();
     }
 
+#ifndef _WIN32
     // Song cache (player/AudioCache): its size limit, what it holds and "Temizle". File work runs on a worker; the page
     // is built again once it is done.
     void buildSongCacheRows(ui::Column* c) {
@@ -707,6 +712,7 @@ private:
             });
         };
     }
+#endif
 
     // ---- Cards --------------------------------------------------------------------------------------------------
 

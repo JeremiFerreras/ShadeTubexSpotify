@@ -404,12 +404,14 @@ QueueItem itemFor(const catalog::Track& t, bool current) {
     if (const auto* img = catalog::pickImage(t.album.images, 300)) i.cover = img->url;
     i.kind = kindOf(t);
     fillShared(i);
+#ifndef _WIN32
     if (i.kind == ItemKind::Song || i.kind == ItemKind::File) {
         std::optional<youtube::Match> m;
         if (current && player()) m = player()->currentMatch();
         if ((!m || m->videoId.empty()) && ctx().matcher) m = ctx().matcher->cachedMatch(t.id);
         i.videoId = m && !m->videoId.empty() ? m->videoId : t.videoId;
     }
+#endif
     if (auto it = g.addedBy.find(t.id); it != g.addedBy.end()) i.addedBy = it->second;
     return i;
 }
@@ -503,6 +505,7 @@ std::string hostVideoFor(const std::string& id) {
     return {};
 }
 
+#ifndef _WIN32
 void pinVideos(const SessionState& s) {
     auto* m = ctx().matcher;
     if (!m) return;
@@ -517,6 +520,7 @@ void pinVideos(const SessionState& s) {
         m->pinForSession(i.id, std::move(match));
     }
 }
+#endif
 
 // Guest: a shared episode / station as this player plays it. The host's copy goes into the podcast / radio registry
 // unless this PC knows the episode / station already (its own copy wins), so the player resolves it as usual: from
@@ -632,7 +636,9 @@ void reconcile() {
     const QueueItem* cur = s.currentItem();
     Player::Unfiltered unfiltered(*p);
     if (d.load == Decision::Load::Queue && cur) {
+#ifndef _WIN32
         pinVideos(s);
+#endif
         ST_LOG_INFO(kTag, "guest: load \"{}\" at {:.1f} s, {} (host {}, clock offset {} ms, rtt {} ms)", cur->title,
                     d.seekMs / 1000.0, d.autoplay ? "playing" : "paused", statusName(s.status), g.clock.offsetMs(),
                     g.clock.rttMs());
@@ -640,14 +646,18 @@ void reconcile() {
         return;
     }
     if (d.load == Decision::Load::Jump && cur) {
+#ifndef _WIN32
         pinVideos(s);
+#endif
         ST_LOG_INFO(kTag, "guest: jump to the next item \"{}\"", cur->title);
         p->jumpTo(p->currentOrderIndex() + 1 + d.jumpIndex);
         if (d.pause) p->pause();
         return;
     }
     if (d.replaceUpcoming) {
+#ifndef _WIN32
         pinVideos(s);
+#endif
         p->replaceUpcoming(tracksFrom(s, static_cast<size_t>(s.current) + 1), contextFor(s));
         ST_LOG_INFO(kTag, "guest: upcoming items replaced ({} item(s))", s.queue.size() > 0 ? s.queue.size() - 1 : 0);
     }
@@ -912,11 +922,13 @@ void requestAdd(const std::vector<catalog::Track>& tracks) {
         item.albumId = t.album.id;
         item.durationMs = t.durationMs;
         if (const auto* img = catalog::pickImage(t.album.images, 300)) item.cover = img->url;
-        // The video this machine knows for it (a pasted YouTube link's `yt:` song needs exactly that one).
+#ifndef _WIN32
+        // Preserve the exact YouTube video when a non-Windows guest queues a pasted `yt:` link.
         if (auto m = ctx().matcher ? ctx().matcher->cachedMatch(t.id) : std::nullopt; m && t.id.rfind("yt:", 0) == 0)
             item.videoId = m->videoId;
         else if (t.id.rfind("yt:", 0) == 0)
             item.videoId = t.videoId.empty() ? t.id.substr(3) : t.videoId;
+#endif
         Request r;
         r.op = RequestOp::Add;
         r.item = std::move(item);
@@ -1054,7 +1066,9 @@ void prepareGuestPlayer() {
 void resetSession() {
     stopTimer();
     removeFilter();
+    #ifndef _WIN32
     if (ctx().matcher) ctx().matcher->clearSessionPins();
+    #endif
     g_life.renew();
     g = Session{};
 }
@@ -1824,7 +1838,9 @@ bool join(const std::string& inviteText) {
         sendGuest("bye", {{"reason", "leave"}});
         dropClient();
         removeFilter();
+        #ifndef _WIN32
         if (ctx().matcher) ctx().matcher->clearSessionPins();
+        #endif
         g_life.renew();
         Session fresh;
         fresh.role = Role::Guest;
