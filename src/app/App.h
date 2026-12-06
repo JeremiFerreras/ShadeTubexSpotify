@@ -112,8 +112,7 @@ private:
     void logMemory();            // SHADETUBE_MEMLOG=1: where the memory is, every housekeeping tick
     void syncTray();             // tooltip = "ShadeTube" + current track
     void syncThumbBar();         // player state -> taskbar thumbnail buttons + progress
-    // The window icons and the tray icon in the accent (Theme::requestedAccent; none = the logo's own color): when it
-    // changed, at most every 400 ms (skipping songs fast). Every loop pass; returns when it wants to run again.
+    // App/window/tray icon identity is fixed to the logo color; album-art accents only affect the UI.
     double syncAccentIcons();
     void runCommand(winshell::Command c);   // thumbnail button / jump-list task / --command
     void postCommand(winshell::Command c);  // runCommand() outside the current window message
@@ -141,8 +140,7 @@ private:
     std::unique_ptr<winshell::ThumbBar> thumbBar_;   // Önceki / Oynat / Sonraki under the taskbar thumbnail
     std::unique_ptr<winshell::WindowIcon> windowIcon_;   // the main window's icon in the accent
 #endif
-    uint32_t iconRgb_ = winshell::kLogoAccent;   // the icons' color (syncAccentIcons)
-    double iconsAt_ = -1e9;                      // when they last changed
+    uint32_t iconRgb_ = winshell::kLogoAccent;   // fixed brand color for app/window/tray icons
     double playErrorAt_ = -1;            // when the player last went to Status::Error (red taskbar progress)
     UINT activateMsg_ = 0;               // kActivateMessage
     UINT commandMsg_ = 0;                // winshell::kCommandMessage (a jump-list task of a second launch)
